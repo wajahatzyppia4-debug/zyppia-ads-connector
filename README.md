@@ -172,6 +172,19 @@ see docs/DEPLOY.md, Phase 6); until then every call says the quota is 0. The sig
 Manager of each profile. Business Profile has no "check only" mode, so changes are checked by the connector and
 sealed into the confirm token, like Tag Manager and Merchant Center.
 
+### Analyst: positions, competitors, GA4 funnel, next actions, keyword research
+
+| Tool | What it does |
+| --- | --- |
+| `analyst_report` | The "what should we do next" report: health check + position analysis + GA4 funnel + Search Console, as the top actions ranked by priority, each with the change tool that makes it |
+| `position_analysis` | Impression share, top of page and absolute top rates, share lost to budget vs ad rank, Quality Score, per Search campaign and keyword. Verdicts: raise budget, raise/lower bids, loosen a smart bidding target, fix ads or landing page, pause waste |
+| `auction_insights` | Reads a Google Ads Auction insights download (.csv): competitors, overlap, position above, outranking, and what to do. Google doesn't offer this data in its API |
+| `ga4_funnel_analysis` | Where people drop out (view item > add to cart > checkout > purchase, or a lead funnel) by channel, device, landing page, country or campaign, with a ready audience for each leak |
+| `ga4_create_audience` / `ga4_list_audiences` | Create GA4 audiences (e.g. Organic Search visitors who added to cart but didn't buy) for remarketing. Undo archives it |
+| `keyword_research` | Merges Keyword Planner (with Basic access), Search Console searches and the account's converting search terms; marks existing keywords and lists negative candidates |
+
+All of these only read, except `ga4_create_audience`, which previews like every other change. Nothing here needs new Google sign-in permissions or a paid data source.
+
 ## How it works
 
 - **Sign-in:** Claude connects using OAuth. The server sends you to "Sign in with Google", which asks for

@@ -7,6 +7,8 @@ Phase 4: conversion actions and Google Tag Manager (conversions.py, gtm.py).
 Phase 5: Google Analytics 4, Search Console, Merchant Center and website tag checks
 (analytics.py, search_console.py, merchant.py, sitetags.py, google_apis.py).
 Phase 6: Google Business Profile and free geo-grid local rank tracking (gbp.py, ranktrack.py).
+Analyst: position analysis, auction insights, GA4 funnel and audiences, analyst report, keyword research
+(positions.py, ga4_insights.py, analyst.py).
 """
 
 from __future__ import annotations
@@ -39,6 +41,8 @@ from .conversions import register_conversion_tools
 from .display import register_display_tools
 from .gtm import register_gtm_tools
 from .analytics import register_analytics_tools
+from .analyst import register_analyst_tools
+from .ga4_insights import register_ga4_insight_tools
 from .google_apis import GoogleApis
 from .gbp import register_gbp_tools
 from .merchant import register_merchant_tools
@@ -75,8 +79,16 @@ Making changes always takes two steps:
 apply_change returns an undo_token: undo_change(undo_token) previews reversing it (7 days).
 For the same change across several accounts, preview each, get one yes, then use apply_changes.
 
-For "how is this account doing" or "what should we fix", run account_health_check. To build
-a campaign from a client's site, start with website_to_campaign_plan.
+For "how is this account doing" or "what should we do next", run analyst_report (add the client's
+ga4_property and site for GA4 funnel and Search Console data); account_health_check is the Ads-only audit.
+position_analysis is the technical check of impression share, top of page and absolute top rates, and
+lost to budget vs ad rank: it says whether to change the budget, the bids/target, or the keywords and ads.
+Competitor data (overlap, outranking) isn't in Google's API: ask the person to download Auction insights
+(.csv) from Google Ads and pass its contents to auction_insights. ga4_funnel_analysis finds where people drop
+out (e.g. Organic Search visitors who add to cart but don't buy) and suggests a GA4 audience;
+ga4_create_audience makes it (preview -> apply_change), and once it reaches Google Ads (list_audiences, about
+a day) use it for remarketing. keyword_research merges Keyword Planner, Search Console and the account's
+converting search terms. To build a campaign from a client's site, start with website_to_campaign_plan.
 
 New campaigns are created PAUSED. Prefer pausing over removing. IDs for ads and
 keywords are 'adGroupId~id' (both are columns in performance_report rows).
@@ -406,10 +418,14 @@ def build_server(settings: Settings) -> FastMCP:
 
     apis = GoogleApis(ads)
     mcp.zyppia_writer.apis = apis
-    register_analytics_tools(mcp, mcp.zyppia_writer, apis)
-    register_search_console_tools(mcp, mcp.zyppia_writer, apis)
+    ga = register_analytics_tools(mcp, mcp.zyppia_writer, apis)
+    sc = register_search_console_tools(mcp, mcp.zyppia_writer, apis)
     register_merchant_tools(mcp, mcp.zyppia_writer, apis)
     register_site_tag_tools(mcp, mcp.zyppia_writer)
+
+    # ---------------------------------------------------------------- analyst: positions, GA4 funnel, combined report
+    gi = register_ga4_insight_tools(mcp, mcp.zyppia_writer, ga)
+    register_analyst_tools(mcp, mcp.zyppia_writer, gi, sc)
 
     # ---------------------------------------------------------------- phase 3: audits and planning
 
