@@ -50,6 +50,7 @@ BUILT_IN_TRIGGERS = {ALL_PAGES: "All Pages", INIT_ALL_PAGES: "Initialization - A
 
 TAG_TYPES = {
     "google_ads_conversion": "awct",   # Google Ads Conversion Tracking
+    "calls_from_website": "awcc",      # Google Ads Calls from Website Conversion (swaps in a forwarding number)
     "conversion_linker": "gclidw",     # Conversion Linker
     "google_tag": "googtag",           # Google tag (AW-... or G-...)
     "google_ads_remarketing": "sp",    # Google Ads Remarketing
@@ -409,7 +410,7 @@ class GtmTools:
         for t in tags:
             if not t.get("firingTriggerId") and not t.get("paused"):
                 problems.append(f"Tag '{t.get('name')}' has no firing trigger, so it never runs.")
-            if t.get("type") == "awct" and not (get_param(t, "conversionLabel") and get_param(t, "conversionId")):
+            if t.get("type") in ("awct", "awcc") and not (get_param(t, "conversionLabel") and get_param(t, "conversionId")):
                 problems.append(f"Tag '{t.get('name')}' is missing its conversion ID or label.")
         if status.get("mergeConflict"):
             problems.append("The workspace has merge conflicts; fix them in Tag Manager before publishing.")
@@ -480,7 +481,7 @@ class GtmTools:
         if a.get("name"):
             body["name"] = " ".join(a["name"].split())
         p: dict[str, Any] = {}
-        if t in ("awct", "sp"):
+        if t in ("awct", "sp", "awcc"):
             if a.get("conversion_id"):
                 p["conversionId"] = re.sub(r"^AW-", "", str(a["conversion_id"]).strip(), flags=re.I)
             if a.get("conversion_label"):
@@ -492,6 +493,8 @@ class GtmTools:
                 p["currencyCode"] = str(a["currency"]).upper() if not str(a["currency"]).startswith("{{") else a["currency"]
             if a.get("transaction_id"):
                 p["orderId"] = str(a["transaction_id"])
+        if t == "awcc" and a.get("phone_number"):
+            p["phoneNumber"] = str(a["phone_number"]).strip()
         if t == "googtag" and a.get("tag_id"):
             p["tagId"] = str(a["tag_id"]).strip()
         if t == "html" and a.get("html") is not None:
@@ -510,6 +513,10 @@ class GtmTools:
         if t == "awct" and not (get_param(body, "conversionId") and get_param(body, "conversionLabel")):
             raise AdsError("A Google Ads conversion tag needs conversion_id and conversion_label "
                            "(list_conversion_actions shows them), or use setup_conversion_tracking.")
+        if t == "awcc" and not (get_param(body, "conversionId") and get_param(body, "conversionLabel")
+                                and get_param(body, "phoneNumber")):
+            raise AdsError("A calls-from-website tag needs conversion_id, conversion_label and phone_number (the "
+                           "number exactly as written on the site), or use setup_conversion_tracking.")
         if t == "googtag" and not get_param(body, "tagId"):
             raise AdsError("A Google tag needs tag_id, e.g. AW-123456789 or G-ABC123.")
         if t == "html" and not get_param(body, "html"):
@@ -591,7 +598,7 @@ class GtmTools:
                 raise AdsError(f"Unknown tag kind '{kind}'. Use: {', '.join(TAG_TYPES)}, custom.")
             if not a.get("name"):
                 raise AdsError("The tag needs a name.")
-            if kind == "conversion_linker" and a.get("firing_trigger_ids") is None:
+            if kind in ("conversion_linker", "calls_from_website") and a.get("firing_trigger_ids") is None:
                 a["firing_trigger_ids"] = [ALL_PAGES]
             if kind == "google_tag" and a.get("firing_trigger_ids") is None:
                 a["firing_trigger_ids"] = [INIT_ALL_PAGES]
@@ -806,6 +813,7 @@ class GtmTools:
             name = ids["name"]
             ch = Change(acct, f"Track '{name}' with Tag Manager", where=where)
             conv_id, label = ids["conversion_id"], ids["conversion_label"]
+            is_call = ids["type"] == "WEBSITE_CALL"
             ch.lines.append(f"Google Ads: use the existing conversion action '{name}' (AW-{conv_id}/{label})")
         else:
             name = " ".join(str(a.get("conversion_name") or "").split())
@@ -814,6 +822,7 @@ class GtmTools:
             if tracking["managed_by"]:
                 raise AdsError(f"{acct.name} uses conversion actions from manager {tracking['managed_by']} "
                                "(cross-account conversion tracking). Create the conversion there instead.")
+            is_call = a.get("type") == "phone_call_from_website"
             ch = Change(acct, f"Set up conversion tracking for '{name}' (Google Ads + Tag Manager)", where=where)
             ch.lines.append("Google Ads:")
             value = a.get("value")
@@ -834,7 +843,18 @@ class GtmTools:
 
         # the trigger
         new_objs = []
-        if a.get("existing_trigger_id"):
+        if is_call:
+            phone = " ".join(str(a.get("phone_number") or "").split())
+            if not phone:
+                raise AdsError("Calls from the website need phone_number: the number exactly as it's written on the "
+                               "site (e.g. '(08) 6261 5940'), so Google can swap it for a forwarding number.")
+            fire = [ALL_PAGES]
+            a = {**a, "existing_trigger_id": None}
+            ch.lines.append(f"fire on All Pages, swapping the number {phone} for a Google forwarding number")
+            if not (tracking.get("call_reporting") and tracking.get("call_conversion_reporting")):
+                ch.warnings.append("Call reporting is off in this account, so these calls won't record yet. Turn it "
+                                   "on with set_call_reporting (it can be done right after this).")
+        elif a.get("existing_trigger_id"):
             found = self._check_triggers(grt, ws, [str(a["existing_trigger_id"])])
             fire = [str(a["existing_trigger_id"])]
             ch.lines.append(f"fire on the existing trigger '{found[fire[0]]}'")
@@ -859,8 +879,9 @@ class GtmTools:
                          "f": "triggerId", "d": f"create trigger '{tb['name']}'"}
             ch.lines.append(f"new trigger '{tb['name']}' ({tb['type']})" + self._cond_text(tb))
 
-        tag = self.tag_body("google_ads_conversion", {
+        tag = self.tag_body("calls_from_website" if is_call else "google_ads_conversion", {
             "name": tag_name, "conversion_id": conv_id, "conversion_label": label,
+            "phone_number": a.get("phone_number") if is_call else None,
             "value": a.get("value_variable"), "currency": a.get("currency_variable"),
             "transaction_id": a.get("transaction_id_variable"), "firing_trigger_ids": fire,
         })
@@ -869,7 +890,7 @@ class GtmTools:
         if step:
             ch.gtm.append(step)
             ch.lines.append(step["d"])
-        if not a.get("existing_trigger_id"):
+        if not a.get("existing_trigger_id") and not is_call:
             ch.gtm.append(trig_step)
         types = {t_.get("type") for t_ in tags}
         if a.get("add_conversion_linker", True) and "gclidw" not in types:
@@ -885,7 +906,7 @@ class GtmTools:
                                  "firingTriggerId": [INIT_ALL_PAGES], "tagFiringOption": "oncePerEvent"}})
             ch.lines.append(f"new tag 'Google tag {aw}' on Initialization - All Pages")
         ch.gtm.append({"m": "POST", "p": f"{p}/tags", "b": tag, "k": "tag", "d": f"create tag '{tag_name}'"})
-        line = f"new tag '{tag_name}' (Google Ads conversion, AW-{conv_id}/{label})".replace(
+        line = f"new tag '{tag_name}' (Google Ads {'calls from website' if is_call else 'conversion'}, AW-{conv_id}/{label})".replace(
             "AW-${conversion_id}/${conversion_label}", "with the new conversion's ID and label")
         if a.get("value_variable"):
             line += f", value from {a['value_variable']}"
@@ -983,8 +1004,10 @@ def register_gtm_tools(mcp: FastMCP, w: Writer, conv: Conversions) -> GtmTools:
         action: Action,
         workspace: Workspace = None,
         id: Annotated[str | None, Field(description="update/delete: the tag ID (from gtm_workspace).")] = None,
-        kind: Annotated[Literal["google_ads_conversion", "conversion_linker", "google_tag", "google_ads_remarketing",
-                                "custom_html", "custom"] | None, Field(description="create: what kind of tag.")] = None,
+        kind: Annotated[Literal["google_ads_conversion", "calls_from_website", "conversion_linker", "google_tag",
+                                "google_ads_remarketing", "custom_html", "custom"] | None, Field(description=(
+            "create: what kind of tag. calls_from_website swaps the site's number for a Google forwarding number "
+            "(fire on All Pages)."))] = None,
         name: str | None = None,
         firing_trigger_ids: Annotated[list[str] | None, Field(description=(
             "Trigger IDs that fire it. All Pages = 2147479553, Initialization - All Pages = 2147479573. "
@@ -992,7 +1015,10 @@ def register_gtm_tools(mcp: FastMCP, w: Writer, conv: Conversions) -> GtmTools:
         blocking_trigger_ids: list[str] | None = None,
         paused: bool | None = None,
         conversion_id: Annotated[str | None, Field(description="Google Ads conversion ID (AW-... number).")] = None,
-        conversion_label: Annotated[str | None, Field(description="Google Ads conversion label.")] = None,
+        conversion_label: Annotated[str | None, Field(description=(
+            "Google Ads conversion label (list_conversion_actions shows it under gtm).")) ] = None,
+        phone_number: Annotated[str | None, Field(description=(
+            "calls_from_website: the phone number exactly as written on the site, e.g. (08) 6261 5940."))] = None,
         value: Annotated[str | None, Field(description="Conversion value, a number or a variable like {{DLV - value}}.")] = None,
         currency: Annotated[str | None, Field(description="Currency code or variable.")] = None,
         transaction_id: Annotated[str | None, Field(description="Order ID variable, e.g. {{DLV - transaction_id}}.")] = None,
@@ -1007,7 +1033,8 @@ def register_gtm_tools(mcp: FastMCP, w: Writer, conv: Conversions) -> GtmTools:
         Google tag, remarketing, custom HTML, or any other type. Goes into the workspace; publish with gtm_publish."""
         a = dict(kind=kind, name=name, id=id, firing_trigger_ids=firing_trigger_ids, blocking_trigger_ids=blocking_trigger_ids,
                  paused=paused, conversion_id=conversion_id, conversion_label=conversion_label, value=value,
-                 currency=currency, transaction_id=transaction_id, tag_id=tag_id, html=html, type=type, parameters=parameters)
+                 currency=currency, transaction_id=transaction_id, tag_id=tag_id, html=html, type=type, parameters=parameters,
+                 phone_number=phone_number)
         return await gtm_change("gtm_tag", lambda grt, user: g.tag(grt, container, workspace, action, a))
 
     @mcp.tool(annotations=PREVIEW)
@@ -1084,15 +1111,20 @@ def register_gtm_tools(mcp: FastMCP, w: Writer, conv: Conversions) -> GtmTools:
         customer_id: CID,
         container: Container,
         conversion_name: Annotated[str | None, Field(description="Name for a NEW conversion action, e.g. 'Contact form'.")] = None,
-        conversion_action_id: Annotated[str | None, Field(description="Or an EXISTING website conversion action's ID.")] = None,
+        conversion_action_id: Annotated[str | None, Field(description=(
+            "Or an EXISTING conversion action's ID (website, phone number click or calls from website). Its "
+            "conversion ID and label are read from Google automatically."))] = None,
         trigger: Annotated[dict[str, Any] | None, Field(description=(
             "When it counts: {kind: page_view, conditions: [{variable: 'Page URL', operator: contains, value: '/thank-you'}]}, "
             "{kind: custom_event, event_name: 'generate_lead'}, {kind: link_click, conditions: [{variable: 'Click URL', "
             "operator: starts_with, value: 'tel:'}]} or {kind: form_submission, conditions: [...]}."))] = None,
         existing_trigger_id: Annotated[str | None, Field(description="Or fire on a trigger that already exists.")] = None,
         workspace: Workspace = None,
-        type: Annotated[Literal["website", "phone_number_click"], Field(description=(
-            "New conversion's type: website, or phone_number_click for taps on the number."))] = "website",
+        type: Annotated[Literal["website", "phone_number_click", "phone_call_from_website"], Field(description=(
+            "New conversion's type: website, phone_number_click for taps on the number, or phone_call_from_website "
+            "for calls to a Google forwarding number swapped onto the site (needs phone_number, no trigger)."))] = "website",
+        phone_number: Annotated[str | None, Field(description=(
+            "Calls from the website only: the number exactly as written on the site, e.g. (08) 6261 5940."))] = None,
         category: Annotated[str | None, Field(description="e.g. SUBMIT_LEAD_FORM (default), PURCHASE, CONTACT, BOOK_APPOINTMENT.")] = None,
         value: Annotated[float | None, Field(description="Value per conversion in the account's currency.")] = None,
         value_variable: Annotated[str | None, Field(description="Send a value from the site, e.g. {{DLV - value}}.")] = None,
@@ -1116,7 +1148,7 @@ def register_gtm_tools(mcp: FastMCP, w: Writer, conv: Conversions) -> GtmTools:
                  category=category, value=value, value_variable=value_variable, currency_variable=currency_variable,
                  transaction_id_variable=transaction_id_variable, counting_type=counting_type, primary=primary,
                  tag_name=tag_name, add_conversion_linker=add_conversion_linker, add_google_tag=add_google_tag,
-                 publish=publish, version_name=version_name)
+                 publish=publish, version_name=version_name, phone_number=phone_number)
         return await w.run("setup_conversion_tracking", customer_id,
                            lambda user, grt: w.preview(user, grt, g.setup(grt, user, customer_id, a)))
 

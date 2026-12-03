@@ -29,6 +29,8 @@ TYPES = {
     "import_offline_calls": "UPLOAD_CALLS",    # call conversions imported later
 }
 CALL_TYPES = {"AD_CALL", "WEBSITE_CALL"}
+# Conversion types that are tracked with a tag on the website (so they have a conversion ID + label for GTM).
+TAGGED_TYPES = {"WEBPAGE", "WEBPAGE_CODELESS", "CLICK_TO_CALL", "WEBSITE_CALL"}
 DEFAULT_CATEGORY = {
     "WEBPAGE": "SUBMIT_LEAD_FORM", "AD_CALL": "PHONE_CALL_LEAD", "WEBSITE_CALL": "PHONE_CALL_LEAD",
     "CLICK_TO_CALL": "PHONE_CALL_LEAD", "UPLOAD_CLICKS": "IMPORTED_LEAD", "UPLOAD_CALLS": "PHONE_CALL_LEAD",
@@ -82,13 +84,17 @@ class Conversions:
     def tracking_setting(self, grt: str, acct: Account) -> dict[str, Any]:
         rows = self.w.rows(grt, acct, "SELECT customer.conversion_tracking_setting.conversion_tracking_id, "
                                       "customer.conversion_tracking_setting.google_ads_conversion_customer, "
-                                      "customer.conversion_tracking_setting.conversion_tracking_status FROM customer")
+                                      "customer.conversion_tracking_setting.conversion_tracking_status, "
+                                      "customer.call_reporting_setting.call_reporting_enabled, "
+                                      "customer.call_reporting_setting.call_conversion_reporting_enabled FROM customer")
         r = rows[0] if rows else {}
         owner = (r.get("customer.conversion_tracking_setting.google_ads_conversion_customer") or "").split("/")[-1]
         out = {
             "conversion_id": str(r.get("customer.conversion_tracking_setting.conversion_tracking_id") or "") or None,
             "status": r.get("customer.conversion_tracking_setting.conversion_tracking_status"),
             "managed_by": pretty_id(owner) if owner and owner != acct.customer_id and len(owner) == 10 else None,
+            "call_reporting": bool(r.get("customer.call_reporting_setting.call_reporting_enabled")),
+            "call_conversion_reporting": bool(r.get("customer.call_reporting_setting.call_conversion_reporting_enabled")),
         }
         return out
 
@@ -106,10 +112,15 @@ class Conversions:
     def tag_ids(self, grt: str, acct: Account, conversion_action_id: str) -> dict[str, str]:
         r = self.find(grt, acct, [conversion_action_id])[_num(conversion_action_id)]
         ids = send_to_ids(r.get("conversion_action.tag_snippets"))
+        ctype = r["conversion_action.type"]
         if not ids:
+            if ctype in TAGGED_TYPES:
+                raise AdsError(f"Google returned no tag code for '{r['conversion_action.name']}' ({ctype}), so its "
+                               "label isn't known. If it was made by Google Analytics or another product, track it "
+                               "there; otherwise make a new website conversion action.")
             raise AdsError(f"Conversion action '{r['conversion_action.name']}' has no website tag "
-                           f"(it's a {r['conversion_action.type']} conversion), so it can't be set up in Tag Manager.")
-        return {**ids, "name": r["conversion_action.name"]}
+                           f"(it's a {ctype} conversion), so it can't be set up in Tag Manager.")
+        return {**ids, "name": r["conversion_action.name"], "type": ctype}
 
     def list(self, grt: str, acct: Account, include_removed: bool) -> dict[str, Any]:
         where = "" if include_removed else " WHERE conversion_action.status != 'REMOVED'"
@@ -145,10 +156,14 @@ class Conversions:
                 "call_length_seconds": r.get("conversion_action.phone_call_duration_seconds") or None,
                 **st,
             }
+            problems = []
             if ids:
                 item["gtm"] = {"conversion_id": ids["conversion_id"], "conversion_label": ids["conversion_label"],
-                               "send_to": f"AW-{ids['conversion_id']}/{ids['conversion_label']}"}
-            problems = []
+                               "send_to": f"AW-{ids['conversion_id']}/{ids['conversion_label']}",
+                               "tag_kind": "calls_from_website" if item["type"] == "WEBSITE_CALL"
+                               else "google_ads_conversion"}
+            elif item["type"] in TAGGED_TYPES and item["status"] == "ENABLED":
+                problems.append("Google returned no tag code (conversion ID and label) for this website action")
             if item["status"] == "ENABLED" and item["primary"] and not st["conversions_30d"]:
                 problems.append("no conversions in the last 30 days: check the tag fires (gtm_workspace) "
                                 "or the import is running")
@@ -163,6 +178,10 @@ class Conversions:
                     "If they track the same action, results are counted twice; make one secondary (primary=false)."
                     for cat, n in primaries_by_cat.items() if len(n) > 1 and cat not in ("PURCHASE", "DEFAULT")]
         tracking = self.tracking_setting(grt, acct)
+        if any(i["type"] in CALL_TYPES and i["status"] == "ENABLED" for i in items) and not (
+                tracking["call_reporting"] and tracking["call_conversion_reporting"]):
+            warnings.append("Call reporting is off, so call conversions (calls from ads / from the website) can't "
+                            "record. Turn it on with set_call_reporting.")
         if tracking["managed_by"]:
             warnings.insert(0, f"This account uses conversion actions from manager {tracking['managed_by']} "
                                "(cross-account conversion tracking). Create and change them in that account.")
@@ -332,6 +351,36 @@ class Conversions:
         ch.ops.append(op)
         return ch
 
+    def call_reporting(self, grt: str, acct: Account, enabled: bool, conversion_action_id: str | None) -> Change:
+        """Account-level call reporting (Tools > Conversions > Settings > Call reporting)."""
+        cur = self.tracking_setting(grt, acct)
+        ch = Change(acct, ("Turn on" if enabled else "Turn off") + f" call reporting for {acct.name}")
+        op = self.w.op()
+        c = op.customer_operation.update
+        c.resource_name = f"customers/{acct.customer_id}"
+        paths = op.customer_operation.update_mask.paths
+        c.call_reporting_setting.call_reporting_enabled = enabled
+        paths.append("call_reporting_setting.call_reporting_enabled")
+        ch.lines.append(f"call reporting: {'on' if cur['call_reporting'] else 'off'} -> {'on' if enabled else 'off'}")
+        if enabled:
+            c.call_reporting_setting.call_conversion_reporting_enabled = True
+            paths.append("call_reporting_setting.call_conversion_reporting_enabled")
+            ch.lines.append(f"count calls as conversions: {'on' if cur['call_conversion_reporting'] else 'off'} -> on")
+            ch.warnings.append("Google then shows forwarding numbers on call assets and website-call tags, so it can "
+                               "count calls. Call details (length, caller area code) appear in reports.")
+        else:
+            ch.large.append("turning call reporting off stops every call conversion from recording")
+        if conversion_action_id:
+            cid = _num(conversion_action_id, "conversion action ID")
+            r = self.find(grt, acct, [conversion_action_id])[cid]
+            if r["conversion_action.type"] != "AD_CALL":
+                raise AdsError("conversion_action_id must be a 'calls from ads' (AD_CALL) conversion action.")
+            c.call_reporting_setting.call_conversion_action = self.w.rn(acct, "conversionActions", cid)
+            paths.append("call_reporting_setting.call_conversion_action")
+            ch.lines.append(f"default conversion action for calls from ads: '{r['conversion_action.name']}'")
+        ch.ops.append(op)
+        return ch
+
     def remove(self, grt: str, acct: Account, ids: list[str], confirm_names: list[str] | None) -> Change:
         if not ids or len(ids) > MAX_ITEMS:
             raise AdsError(f"Give 1 to {MAX_ITEMS} conversion action IDs.")
@@ -440,6 +489,18 @@ def register_conversion_tools(mcp: FastMCP, w: Writer) -> Conversions:
         (update_conversion_action) is the softer option. Needs the exact names and extra confirmation."""
         return await w.prepared("remove_conversion_action", customer_id,
                                 lambda g, acct: cv.remove(g, acct, conversion_action_ids, confirm_names))
+
+    @mcp.tool(annotations=PREVIEW)
+    async def set_call_reporting(
+        customer_id: CID,
+        enabled: Annotated[bool, Field(description="true turns call reporting and call conversions on.")] = True,
+        conversion_action_id: Annotated[str | None, Field(description=(
+            "Optional: the 'calls from ads' conversion action that call assets count by default."))] = None,
+    ) -> dict[str, Any]:
+        """Preview turning the account's call reporting on or off (Tools > Conversions > Settings > Call reporting).
+        Calls from ads and calls from the website only record conversions while it's on. Can be undone."""
+        return await w.prepared("set_call_reporting", customer_id,
+                                lambda g, acct: cv.call_reporting(g, acct, enabled, conversion_action_id))
 
     return cv
 
