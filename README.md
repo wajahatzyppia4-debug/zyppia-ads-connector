@@ -65,7 +65,8 @@ confirm token.
 | `gtm_tag` / `gtm_trigger` / `gtm_variable` | Create, change or delete tags (Google Ads conversion, Conversion Linker, Google tag, remarketing, custom HTML, any type), triggers (page views, custom events, clicks, link clicks, forms, ...) and variables (dataLayer, URL, cookie, DOM, JavaScript, ...). Built-in variables a trigger needs (Click URL, Form ID, ...) are turned on automatically |
 | `gtm_publish` | Save a version of the workspace and put it live (extra confirmation; undo republishes the version that was live before) |
 | `gtm_advanced_change` | Any other Tag Manager API call (workspaces, folders, templates, environments, ...), extra confirmation |
-| `setup_conversion_tracking` | One step: create the Google Ads conversion action (or use an existing one) **and** the GTM trigger, Google Ads conversion tag with the right ID and label, Conversion Linker and Google tag if missing, optionally publish. One preview, one yes, one undo |
+| `set_call_reporting` | Turn the account's call reporting (and call conversions) on or off, optionally pick the default calls-from-ads action. Can be undone |
+| `setup_conversion_tracking` | Works with existing actions too: reads their conversion ID and label from Google automatically. Calls from website get a calls-from-website tag on All Pages with the site's phone number. One step: create the Google Ads conversion action (or use an existing one) **and** the GTM trigger, Google Ads conversion tag with the right ID and label, Conversion Linker and Google tag if missing, optionally publish. One preview, one yes, one undo |
 
 Tag Manager has no "check only" mode, so its previews are checked by the connector (container, workspace, names,
 trigger and variable references) and the exact API calls are sealed into the confirm token. Changes go into a

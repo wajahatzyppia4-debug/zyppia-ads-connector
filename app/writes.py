@@ -100,12 +100,16 @@ _SEND_TO = re.compile(r"AW-(\d+)/([A-Za-z0-9_-]+)")
 
 
 def send_to_ids(snippets: Any) -> dict[str, str] | None:
-    """Pull the conversion ID and label ('AW-123/abcDEF') out of a conversion action's tag snippets."""
-    for sn in snippets or []:
-        text = sn.get("event_snippet", "") if isinstance(sn, dict) else str(sn)
-        m = _SEND_TO.search(text or "")
-        if m:
-            return {"conversion_id": m.group(1), "conversion_label": m.group(2)}
+    """Pull the conversion ID and label ('AW-123/abcDEF') out of a conversion action's tag snippets.
+
+    Website conversions carry them in the event snippet's send_to; calls from a website carry them in the
+    global site tag's config line ('AW-123/abc', {phone_conversion_number: ...}), so both are searched."""
+    for key in ("event_snippet", "global_site_tag"):
+        for sn in snippets or []:
+            text = sn.get(key, "") if isinstance(sn, dict) else str(sn)
+            m = _SEND_TO.search(text or "")
+            if m:
+                return {"conversion_id": m.group(1), "conversion_label": m.group(2)}
     return None
 
 
@@ -442,7 +446,7 @@ class Writer:
         "campaign_operation": "campaign", "ad_group_operation": "ad_group", "ad_group_ad_operation": "ad_group_ad",
         "ad_group_criterion_operation": "ad_group_criterion", "campaign_budget_operation": "campaign_budget",
         "campaign_criterion_operation": "campaign_criterion", "conversion_action_operation": "conversion_action",
-        "asset_group_operation": "asset_group", "user_list_operation": "user_list",
+        "asset_group_operation": "asset_group", "user_list_operation": "user_list", "customer_operation": "customer",
     }
     _REMOVABLE = {
         "campaigns": "campaign_operation", "campaignBudgets": "campaign_budget_operation",

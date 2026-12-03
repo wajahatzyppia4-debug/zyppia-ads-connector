@@ -9,6 +9,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Iterable
 
+import proto
 from google.ads.googleads.client import GoogleAdsClient
 from google.ads.googleads.errors import GoogleAdsException
 from google.oauth2.credentials import Credentials
@@ -264,8 +265,10 @@ def _plain(value: Any) -> Any:
         return value.name  # proto-plus enum
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
-    if hasattr(value, "_pb"):
-        return type(value).to_dict(value, preserving_proto_field_name=True)
+    if isinstance(value, proto.Message):
+        return type(value).to_dict(value, preserving_proto_field_name=True, use_integers_for_enums=False)
+    # Repeated fields (e.g. conversion_action.tag_snippets, ad final_urls, RSA headlines) also carry `_pb` but have
+    # no to_dict: they used to raise AttributeError here, which row_to_dict swallowed, so the column vanished.
     if isinstance(value, Iterable):
         return [_plain(v) for v in value]
     return str(value)

@@ -86,7 +86,10 @@ and its Tag Manager IDs; create_/update_/remove_conversion_action change them. G
 Manager: gtm_list_containers, then gtm_workspace to see tags, triggers and variables;
 gtm_tag / gtm_trigger / gtm_variable change them and gtm_publish puts the workspace live.
 To track a new website conversion end to end (Google Ads conversion action + GTM trigger,
-tag, Conversion Linker), use setup_conversion_tracking. Tag Manager changes use the same
+tag, Conversion Linker), use setup_conversion_tracking; with conversion_action_id it reads the existing
+action's conversion ID and label from Google, so never ask the person to paste a label. Calls from the website
+(WEBSITE_CALL) get a 'calls_from_website' tag on All Pages with the site's phone_number. set_call_reporting turns
+the account's call reporting on or off. Tag Manager changes use the same
 preview -> apply_change -> undo_change steps. If a Tag Manager tool says the sign-in lacks
 Tag Manager access, tell the person to reconnect the connector and tick the Tag Manager boxes.
 
