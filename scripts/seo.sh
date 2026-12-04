@@ -95,7 +95,7 @@ rm -f "$ENV_FILE" "$ENV_FILE.image"
 
 say "4/4 Checking it answers ..."
 for i in 1 2 3 4 5 6; do
-  if curl -fsS "$URL/healthz" | grep -q '"ok"'; then
+  if curl -fsS "$URL/health" | grep -q '"ok"'; then
     say "DONE. The SEO connector is running. Google Ads and GMB were not touched."
     echo
     echo "If this is the first time, finish with two things:"
@@ -108,4 +108,4 @@ for i in 1 2 3 4 5 6; do
   fi
   sleep 10
 done
-fail "The SEO server didn't answer at $URL/healthz. Google Ads and GMB are not affected. Send a screenshot of this to Claude."
+fail "The SEO server didn't answer at $URL/health. Google Ads and GMB are not affected. Send a screenshot of this to Claude."
