@@ -310,10 +310,63 @@ To update the GMB server later, run `bash update.sh` (it updates both servers) o
 - "Run a 7x7 rank grid for 'plumber' and 'emergency plumber' around Marina Plumbing, 1 km apart, and show it as a heatmap."
 - "Find 'Al Noor Dental Clinic Deira' on Maps and run a 5x5 grid for 'dentist' (for a prospect pitch)."
 
+## Phase 7: the separate Zyppia SEO connector
+
+**Zyppia SEO** is a third connector for Search Console, Google Analytics 4 and on-page SEO audits, ending in a ranked
+SEO to-do list. It is read only: it never changes a website, Search Console or GA4. Like Zyppia GMB, it is its own
+server running the same code (`CONNECTOR=seo`), so Zyppia Google Ads and Zyppia GMB stay exactly as they are.
+
+### 7a. Create the server
+
+In Cloud Shell, download and run the script (it only reads the Google Ads server's settings, never changes it):
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/wajahatzyppia4-debug/zyppia-ads-connector/main/scripts/seo.sh && bash seo.sh
+```
+
+It turns on the Search Console, Analytics and PageSpeed APIs (safe if they're already on), makes the SEO server's
+own sign-in key and starts the server.
+
+### 7b. Finish the sign-in and add it to Claude
+
+1. The script prints a **redirect URI**. Open <https://console.cloud.google.com/auth/clients>, click your OAuth
+   client, under **Authorized redirect URIs** click **Add URI**, paste it, and click **Save**. Keep the existing
+   Google Ads and GMB URIs there.
+2. In Claude: **Settings**, **Connectors**, **Add custom connector**. **Name:** `Zyppia SEO`. **URL:** the address
+   ending in `/mcp` that the script printed. Click **Add**, then **Connect**, and tick **Search Console** and
+   **Google Analytics**. Your login needs access to each client's Search Console property and GA4 property.
+
+### 7c. Optional: a PageSpeed key for Core Web Vitals
+
+`cwv_report` works without a key on Google's shared quota, which can run out at busy times. A free key of your own
+avoids that:
+
+```bash
+gcloud services api-keys create --display-name="Zyppia PageSpeed" --api-target=service=pagespeedonline.googleapis.com \
+  --format='value(response.keyString)' | tr -d '\n' | gcloud secrets create zyppia-pagespeed-api-key --data-file=-
+bash seo.sh
+```
+
+To update the SEO server later, run `bash update.sh` (it updates every server) or `bash seo.sh` again.
+`bash seo.sh --rollback` takes only the SEO server back a version.
+
+### Try it
+
+- "List my SEO sites."
+- "Make an SEO action plan for dxbtravel.com with its GA4 property."
+- "Which searches are gaining impressions on dxbtravel.com this month vs last month?"
+- "Find striking-distance keywords for the desert safari pages."
+- "Are any of our pages competing with each other for the same search?"
+- "Check indexing for the top 50 pages and the sitemap."
+- "Crawl https://dxbtravel.com/ (100 pages) and list technical SEO issues."
+- "Audit https://dxbtravel.com/desert-safari/ for 'desert safari dubai'."
+- "How much traffic do we get from ChatGPT and Perplexity, and which pages do they send people to?"
+- "Check Core Web Vitals for the home page on mobile."
+
 ## Updates
 
 Every time a pull request is merged into `main`, Cloud Run rebuilds and updates the Google Ads server automatically.
-The separate GMB server updates when you run `bash update.sh` (or `bash gmb.sh`).
+The separate GMB and SEO servers update when you run `bash update.sh` (or `bash gmb.sh` / `bash seo.sh`).
 
 To update by hand (or after a failed automatic update), run `bash update.sh` in Cloud Shell. If an update ever
 breaks the connector, `bash update.sh --rollback` goes back to the version before.

@@ -64,11 +64,15 @@ BUSINESS_PROFILE_SCOPES = ["https://www.googleapis.com/auth/business.manage"]
 ADS_SCOPES = ["openid", "email", ADWORDS_SCOPE, *TAGMANAGER_SCOPES, *ANALYTICS_SCOPES, *SEARCH_CONSOLE_SCOPES,
               *MERCHANT_SCOPES]
 GMB_SCOPES = ["openid", "email", *BUSINESS_PROFILE_SCOPES]
+# Zyppia SEO, phase 1 is read only: Search Console and Google Analytics reports.
+SEO_SCOPES = ["openid", "email", *SEARCH_CONSOLE_SCOPES, "https://www.googleapis.com/auth/analytics.readonly"]
 # Per connector: the scopes asked for at sign-in, and the one that must be granted.
 CONNECTOR_SCOPES = {
     "ads": (ADS_SCOPES, ADWORDS_SCOPE, "Google Ads access not granted", "Please tick the Google Ads permission"),
     "gmb": (GMB_SCOPES, BUSINESS_PROFILE_SCOPES[0], "Business Profile access not granted",
             "Please tick the Business Profile permission"),
+    "seo": (SEO_SCOPES, SEARCH_CONSOLE_SCOPES[0], "Search Console access not granted",
+            "Please tick the Search Console permission"),
 }
 
 CODE_TTL = 300

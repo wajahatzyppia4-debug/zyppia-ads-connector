@@ -48,6 +48,7 @@ from .gbp import register_gbp_tools
 from .merchant import register_merchant_tools
 from .ranktrack import register_rank_tools
 from .search_console import register_search_console_tools
+from .seo import register_seo_tools
 from .sitetags import register_site_tag_tools
 from .health import HealthCheck
 from .pmax import register_pmax_tools
@@ -146,6 +147,31 @@ around it, its share of the 3-pack and the competitors ahead; show the grid as a
 business: rank_find_business finds a place ID for a prospect or competitor.
 """
 
+SEO_INSTRUCTIONS = """\
+Zyppia's SEO connector: Search Console, Google Analytics 4 and on-page audits for client websites, ending in a
+ranked to-do list. It is read only: it never changes a website, Search Console or GA4.
+
+Start with seo_list_sites: every Search Console site the signed-in person can see, matched to its GA4 property.
+For "what should we do next" on a site, run seo_action_plan (add the GA4 property to weight pages that convert):
+it combines the tools below into one list ranked by impact and effort. Present it as a short plan, not raw rows.
+
+Search Console: gsc_search_queries (clicks, impressions, CTR, position by query, page, country, device or date),
+gsc_trends (searches or pages gaining impressions, new, losing clicks, lost; vs the previous period or last year),
+gsc_striking_distance (searches at positions 4-20: quickest wins), gsc_cannibalisation (own pages competing),
+gsc_index_audit (indexed or not and why, for a sample of pages; Google allows about 2,000 inspections a day),
+gsc_inspect_url, gsc_sitemaps, gsc_list_sites. Data ends 3 days ago.
+GA4: ga4_seo_report (organic landing pages, conversions, declining pages), ga4_ai_referrals (visits from ChatGPT,
+Perplexity, Gemini, Copilot, Claude), ga4_page_value (Search Console + GA4 per page: the money pages to push),
+ga4_report (any GA4 report), ga4_list_properties.
+On-page, any CMS: site_crawl (crawl like Google and list issues by severity, plus robots.txt access for search and
+AI crawlers), page_audit (one page against its target search, with searches it shows for but doesn't cover),
+cwv_report (Core Web Vitals from PageSpeed Insights).
+
+Be honest about certainty: extra-click numbers are estimates from typical click rates by position, and no tool can
+guarantee rankings in Google, AI Overviews or ChatGPT. If a tool says the sign-in lacks Search Console or Analytics,
+tell the person to reconnect the connector and tick every box.
+"""
+
 DATE_PRESETS = Literal[
     "TODAY", "YESTERDAY", "LAST_7_DAYS", "LAST_14_DAYS", "LAST_30_DAYS",
     "THIS_MONTH", "LAST_MONTH", "THIS_WEEK_MON_TODAY", "LAST_WEEK_MON_SUN",
@@ -206,9 +232,10 @@ def build_server(settings: Settings) -> FastMCP:
     ads = AdsGateway(settings)
 
     gmb = settings.connector == "gmb"
+    seo = settings.connector == "seo"
     mcp = FastMCP(
-        "Zyppia GMB" if gmb else "Zyppia Google Ads",
-        instructions=GMB_INSTRUCTIONS if gmb else ADS_INSTRUCTIONS,
+        "Zyppia GMB" if gmb else "Zyppia SEO" if seo else "Zyppia Google Ads",
+        instructions=GMB_INSTRUCTIONS if gmb else SEO_INSTRUCTIONS if seo else ADS_INSTRUCTIONS,
         auth_server_provider=provider,
         auth=AuthSettings(
             issuer_url=settings.public_url,
@@ -239,6 +266,9 @@ def build_server(settings: Settings) -> FastMCP:
 
     if gmb:
         _register_gmb_tools(mcp, settings, ads, provider, run)
+        return _finish(mcp, provider, ads)
+    if seo:
+        _register_seo_tools(mcp, settings, ads, provider, run)
         return _finish(mcp, provider, ads)
 
     # ---------------------------------------------------------------- accounts
@@ -492,6 +522,26 @@ def _register_gmb_tools(mcp: FastMCP, settings: Settings, ads: AdsGateway, provi
     w.apis = apis
     gbp = register_gbp_tools(mcp, w, apis)
     register_rank_tools(mcp, w, settings, gbp)
+
+
+# GA4 read tools the SEO connector shares with Ads (the rest of the GA4 tools change setup, which SEO never does).
+SEO_SHARED_GA4_TOOLS = ("ga4_list_properties", "ga4_report")
+
+
+def _register_seo_tools(mcp: FastMCP, settings: Settings, ads: AdsGateway, provider, run) -> None:
+    """Search Console, GA4 reports and on-page audits. Read only: no change, apply or undo tools."""
+    sink = FastMCP("tools-not-exposed")
+    w = register_write_tools(sink, settings, ads, provider.sealer, run)
+    mcp.zyppia_writer = w
+    apis = GoogleApis(ads)
+    w.apis = apis
+    sc = register_search_console_tools(mcp, w, apis)
+    sc.seo = True
+    ga = register_analytics_tools(sink, w, apis)
+    for name in SEO_SHARED_GA4_TOOLS:
+        t = sink._tool_manager.get_tool(name)
+        mcp.add_tool(t.fn, name=t.name, description=t.description, annotations=t.annotations)
+    register_seo_tools(mcp, w, settings, sc, ga)
 
 
 def _finish(mcp: FastMCP, provider, ads: AdsGateway) -> FastMCP:
