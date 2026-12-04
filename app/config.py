@@ -57,6 +57,8 @@ class Settings:
     connector: str = "ads"
     # Optional Google API key for PageSpeed Insights (Core Web Vitals). Without one Google's shared quota is used.
     pagespeed_api_key: str | None = None
+    # Optional Brave Search API key for Zyppia SEO's link prospecting (free monthly credit).
+    brave_api_key: str | None = None
     # Zyppia SEO: WordPress sites it may change, {host: (site address, user name, application password)}.
     # From WP_SITES, one site per line: "https://example.com username xxxx xxxx xxxx xxxx xxxx xxxx".
     wp_sites: dict[str, tuple[str, str, str]] = field(default_factory=dict)
@@ -125,6 +127,7 @@ def load_settings() -> Settings:
         places_api_key=os.environ.get("PLACES_API_KEY") or None,
         connector=_connector(os.environ.get("CONNECTOR")),
         pagespeed_api_key=os.environ.get("PAGESPEED_API_KEY") or None,
+        brave_api_key=os.environ.get("BRAVE_API_KEY") or None,
         wp_sites=wp_sites(os.environ.get("WP_SITES")),
         wp_secret=os.environ.get("WP_SECRET") or None,
     )

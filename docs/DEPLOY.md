@@ -418,6 +418,41 @@ Security: **Features**, **Login Security**) or the site isn't on https.
 - "How ready is dxbtravel.com for ChatGPT and AI Overviews?"
 - "Undo that last change."
 
+## Phase 9: backlink opportunities (free)
+
+Zyppia SEO finds link opportunities the way an outreach person does, from free data: it searches the web for
+resource pages, "write for us" pages, local and niche directories and "best ..." lists on your topics, pages that
+mention the brand without linking, and dead links on other sites you could replace. It opens each page to check it,
+finds contact details, and drafts the email. A person always sends it; nothing is sent, posted or bought.
+
+The web searches use the **Brave Search API**, which gives $5 of free credit every month (about 1,000 searches;
+each tool call uses up to 12).
+
+### 9a. Make a Brave Search API key (one time)
+
+1. Open <https://api-dashboard.search.brave.com>, sign up, and pick the **Search** plan. Brave asks for a card to
+   confirm who you are; the monthly credit covers normal use, and searches stop (rather than charge) when it runs
+   out unless you add credit yourself.
+2. Under **API Keys**, click **Add API key** and copy it.
+3. In Cloud Shell, run this and paste the key when asked (nothing shows while you paste):
+
+```bash
+read -rsp "Brave API key: " K; echo; printf '%s' "$K" | gcloud secrets create zyppia-brave-api-key --data-file=-; unset K
+cd ~ && curl -fsSLO https://raw.githubusercontent.com/wajahatzyppia4-debug/zyppia-ads-connector/main/scripts/seo.sh && bash seo.sh
+```
+
+Without a key, `free_link_sources` (profiles, review sites, journalist requests), `outreach_draft` and `link_check`
+still work, and `broken_link_opportunities` works on page addresses you give it.
+
+### Try it
+
+- "Find free backlink opportunities for zwore.pk: leather shoes and men's shoes in Pakistan."
+- "Who mentions Zwore without linking to us?"
+- "Check these resource pages for broken links we could replace: ..."
+- "Where can zwore.pk get free listings and citations in Pakistan?"
+- "Draft an outreach email for the best 3 prospects."
+- "Did these pages link to us yet? ..."
+
 ## Updates
 
 Every time a pull request is merged into `main`, Cloud Run rebuilds and updates the Google Ads server automatically.

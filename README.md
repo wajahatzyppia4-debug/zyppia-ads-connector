@@ -231,7 +231,20 @@ Click gains are estimates from typical click rates by position, and the tools sa
 | `wp_create_draft` | A new post or page, always as a draft, with its SEO fields |
 | `apply_change`, `undo_change` | Make a previewed change; undo it within 7 days (page text comes back from the backup the helper made) |
 
-Later phases (planned): backlink opportunities; AI answer visibility checks and Google update tracking.
+**Backlinks, from free data (Phase 9 in DEPLOY.md)**
+
+| Tool | What it does |
+| --- | --- |
+| `link_prospects` | Resource pages, "write for us" pages, niche/local directories and "best ..." round-ups on the site's topics (Brave Search API), each opened to check it's live, whether it already links, and contact emails/pages |
+| `unlinked_mentions` | Pages that mention the brand without linking, confirmed on the page with the sentence |
+| `broken_link_opportunities` | Dead outbound links on others' resource pages, with the page of this site that could replace each |
+| `free_link_sources` | Business profiles, review sites, journalist-request platforms, partner pages, plus local and niche directories found by search |
+| `outreach_draft` | A personalised email draft (subject, body, recipient) for a person to send. Never sends |
+| `link_check` | Whether pages that should link to the site do, with anchor and nofollow |
+
+There is no free backlink index, so competitor backlink gaps need a paid source (Ahrefs Lite+ or DataForSEO) later.
+
+Later phases (planned): AI answer visibility checks and Google update tracking.
 
 ## How it works
 

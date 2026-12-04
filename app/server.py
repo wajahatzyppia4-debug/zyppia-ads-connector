@@ -50,6 +50,7 @@ from .ranktrack import register_rank_tools
 from .search_console import register_search_console_tools
 from .seo import register_seo_tools
 from .seo_content import register_content_tools
+from .seo_links import register_link_tools
 from .wordpress import register_wordpress_tools
 from .sitetags import register_site_tag_tools
 from .health import HealthCheck
@@ -171,6 +172,13 @@ cwv_report (Core Web Vitals from PageSpeed Insights), ai_readiness_audit (how re
 quoted by ChatGPT search, AI Overviews, Perplexity and Copilot).
 Content: content_gaps (searches the site shows for but no page answers well), content_brief (outline, questions and
 terms for one topic, then write the draft), internal_link_suggestions (sentences to turn into internal links).
+
+Backlinks, from free data (no backlink index): link_prospects (resource pages, 'write for us' pages, niche and
+local directories, 'best ...' round-ups, found by web search and checked), unlinked_mentions (pages naming the brand
+without a link: easiest wins), broken_link_opportunities (dead links on others' resource pages this site could
+replace), free_link_sources (profiles, review sites, journalist requests, partners, local directories),
+outreach_draft (an email draft for a person to send; nothing is ever sent) and link_check (did the link go live).
+Never suggest buying links or link schemes. Each search tool uses a few of the ~1,000 free monthly searches.
 
 WordPress (sites listed by wp_list_sites; any other CMS gets the audit and a fix list instead). To connect a site, use
 wp_connect_site and give the person its link: they click Approve in WordPress (never ask for a password). wp_get_page,
@@ -566,6 +574,7 @@ def _register_seo_tools(mcp: FastMCP, settings: Settings, ads: AdsGateway, provi
     seo = register_seo_tools(mcp, w, settings, sc, ga)
     register_content_tools(mcp, w, seo)
     register_wordpress_tools(mcp, w, settings)
+    register_link_tools(mcp, w, settings)
 
 
 def _finish(mcp: FastMCP, provider, ads: AdsGateway) -> FastMCP:
