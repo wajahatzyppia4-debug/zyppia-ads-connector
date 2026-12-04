@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Zyppia SEO connector: creates (or updates) a separate server for Search Console, GA4 reports and
 # on-page SEO audits. It runs the same code as Zyppia Google Ads with CONNECTOR=seo, so it has only
-# the SEO tools (all read only), its own address and its own sign-in. The Google Ads and GMB servers
+# the SEO tools, its own address and its own sign-in. WordPress sites added with wp-site.sh are kept. The Google Ads and GMB servers
 # are not touched.
 #
 # Run it in Google Cloud Shell (https://shell.cloud.google.com), signed in as the project owner:
@@ -80,6 +80,11 @@ if gcloud secrets describe "$PAGESPEED_SECRET" >/dev/null 2>&1; then
   SECRETS="${SECRETS},PAGESPEED_API_KEY=${PAGESPEED_SECRET}:latest"
 else
   echo "Note: no $PAGESPEED_SECRET secret, so cwv_report uses Google's shared PageSpeed quota (DEPLOY.md, 7c)."
+fi
+WP_SECRET="zyppia-wp-sites"
+if gcloud secrets describe "$WP_SECRET" >/dev/null 2>&1; then
+  gcloud secrets add-iam-policy-binding "$WP_SECRET" --member="$SA" --role=roles/secretmanager.secretAccessor >/dev/null
+  SECRETS="${SECRETS},WP_SITES=${WP_SECRET}:latest"
 fi
 echo "OK"
 

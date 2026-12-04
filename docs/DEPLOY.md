@@ -313,7 +313,8 @@ To update the GMB server later, run `bash update.sh` (it updates both servers) o
 ## Phase 7: the separate Zyppia SEO connector
 
 **Zyppia SEO** is a third connector for Search Console, Google Analytics 4 and on-page SEO audits, ending in a ranked
-SEO to-do list. It is read only: it never changes a website, Search Console or GA4. Like Zyppia GMB, it is its own
+SEO to-do list. It never changes Search Console or GA4, and it changes a website only for WordPress sites you connect
+in Phase 8, always as preview, apply, undo. Like Zyppia GMB, it is its own
 server running the same code (`CONNECTOR=seo`), so Zyppia Google Ads and Zyppia GMB stay exactly as they are.
 
 ### 7a. Create the server
@@ -362,6 +363,63 @@ To update the SEO server later, run `bash update.sh` (it updates every server) o
 - "Audit https://dxbtravel.com/desert-safari/ for 'desert safari dubai'."
 - "How much traffic do we get from ChatGPT and Perplexity, and which pages do they send people to?"
 - "Check Core Web Vitals for the home page on mobile."
+
+## Phase 8: let Zyppia SEO fix WordPress sites
+
+With this, Claude can change a WordPress page's SEO title, meta description, focus keyword, canonical, noindex and
+schema, edit its text, add internal links, and create new posts as **drafts**. Every change is a preview first; only
+after you say yes does Claude apply it, and each applied change can be undone for 7 days (page text is backed up on
+the site before every edit). Content gaps, briefs, internal link suggestions and the AI readiness audit work on any
+site without this step.
+
+First update the SEO server to the new code: run `bash update.sh` in Cloud Shell (or `bash seo.sh`).
+
+Then, for each WordPress site:
+
+### 8a. Install the Zyppia SEO Helper plugin
+
+1. Download <https://github.com/wajahatzyppia4-debug/zyppia-ads-connector/raw/main/wordpress/zyppia-seo-helper.zip>.
+2. In the site's WordPress admin: **Plugins**, **Add New Plugin**, **Upload Plugin**, choose the zip, **Install Now**,
+   **Activate**.
+
+It works with Yoast SEO, Rank Math, or no SEO plugin (then it prints the title, description and schema itself). It
+does nothing for visitors except print schema Claude set. Pages built with Elementor, Divi or Beaver Builder: SEO
+fields, schema and drafts work as usual; text edits and links come with a warning, because those builders keep the
+visible text outside the normal content, so change that text in the builder instead.
+
+### 8b. Make an Application Password
+
+1. Log in as an **Editor** or **Administrator** (making a separate user, e.g. "Zyppia SEO", with the Editor role is
+   tidiest: its name shows on every revision).
+2. **Users**, **Profile**, scroll to **Application Passwords**, name it `Zyppia SEO`, click **Add New Application
+   Password**, and copy the password (it shows only once).
+
+If there's no Application Passwords section, the site isn't on https or a security plugin turned them off (Wordfence:
+**Login Security**, **Settings**; iThemes/Solid Security: **Features**, **Login Security**; turn them back on).
+
+### 8c. Connect the site
+
+In Cloud Shell:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/wajahatzyppia4-debug/zyppia-ads-connector/main/scripts/wp-site.sh
+bash wp-site.sh add https://dxbtravel.com
+```
+
+It asks for the username (or email) and the Application Password (nothing shows while you paste), checks the login and
+the plugin, stores them in Secret Manager and gives them to the SEO server. `bash wp-site.sh list` shows the connected
+sites; `bash wp-site.sh remove https://dxbtravel.com` disconnects one (delete its Application Password in WordPress too).
+
+### Try it
+
+- "List my WordPress sites."
+- "Rewrite the SEO title and meta description of https://dxbtravel.com/desert-safari/ for 'desert safari dubai' and
+  show me the preview."
+- "Which pages should link to the desert safari page? Add the best 3 links."
+- "Add FAQ schema to the desert safari page from its FAQ section."
+- "What content is dxbtravel.com missing? Write a brief for the top gap and create it as a draft."
+- "How ready is dxbtravel.com for ChatGPT and AI Overviews?"
+- "Undo that last change."
 
 ## Updates
 

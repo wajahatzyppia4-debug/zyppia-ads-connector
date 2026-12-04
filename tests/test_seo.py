@@ -20,6 +20,14 @@ SEO_TOOLS = {
     "ga4_seo_report", "ga4_ai_referrals", "ga4_page_value", "site_crawl", "page_audit", "cwv_report",
     "seo_action_plan",
 }
+SEO_WRITE_TOOLS = {
+    "wp_update_seo", "wp_edit_content", "wp_add_internal_links", "wp_set_schema", "wp_create_draft",
+    "apply_change", "undo_change",
+}
+SEO_TOOLS |= SEO_WRITE_TOOLS | {
+    "wp_list_sites", "wp_get_page", "internal_link_suggestions", "content_gaps", "content_brief",
+    "ai_readiness_audit",
+}
 SITE = "sc-domain:dxbtravel.com"
 SITES = {"siteEntry": [{"siteUrl": SITE, "permissionLevel": "siteOwner"}]}
 QUERY_PATH = "webmasters/v3/sites/sc-domain%3Adxbtravel.com/searchAnalytics/query"
@@ -29,12 +37,13 @@ QUERY_PATH = "webmasters/v3/sites/sc-domain%3Adxbtravel.com/searchAnalytics/quer
 
 
 @pytest.mark.asyncio
-async def test_seo_connector_is_read_only_and_has_its_own_tools():
+async def test_seo_connector_reads_freely_and_only_wordpress_tools_change_things():
     server = build_server(make_settings(connector="seo"))
     tools = await server.list_tools()
     assert server.name == "Zyppia SEO"
     assert {t.name for t in tools} == SEO_TOOLS
-    assert all(t.annotations.readOnlyHint for t in tools)
+    # change tools only preview; apply_change is the one tool that touches a website
+    assert {t.name for t in tools if not t.annotations.readOnlyHint} == {"apply_change"}
     assert "seo_action_plan" in server.instructions and "list_accounts" not in server.instructions
 
 

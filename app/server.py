@@ -49,6 +49,8 @@ from .merchant import register_merchant_tools
 from .ranktrack import register_rank_tools
 from .search_console import register_search_console_tools
 from .seo import register_seo_tools
+from .seo_content import register_content_tools
+from .wordpress import register_wordpress_tools
 from .sitetags import register_site_tag_tools
 from .health import HealthCheck
 from .pmax import register_pmax_tools
@@ -148,8 +150,8 @@ business: rank_find_business finds a place ID for a prospect or competitor.
 """
 
 SEO_INSTRUCTIONS = """\
-Zyppia's SEO connector: Search Console, Google Analytics 4 and on-page audits for client websites, ending in a
-ranked to-do list. It is read only: it never changes a website, Search Console or GA4.
+Zyppia's SEO connector: Search Console, Google Analytics 4, on-page and AI-search audits and content planning for
+client websites, ending in a ranked to-do list, plus safe changes to connected WordPress sites.
 
 Start with seo_list_sites: every Search Console site the signed-in person can see, matched to its GA4 property.
 For "what should we do next" on a site, run seo_action_plan (add the GA4 property to weight pages that convert):
@@ -165,7 +167,19 @@ Perplexity, Gemini, Copilot, Claude), ga4_page_value (Search Console + GA4 per p
 ga4_report (any GA4 report), ga4_list_properties.
 On-page, any CMS: site_crawl (crawl like Google and list issues by severity, plus robots.txt access for search and
 AI crawlers), page_audit (one page against its target search, with searches it shows for but doesn't cover),
-cwv_report (Core Web Vitals from PageSpeed Insights).
+cwv_report (Core Web Vitals from PageSpeed Insights), ai_readiness_audit (how ready the site is to be found and
+quoted by ChatGPT search, AI Overviews, Perplexity and Copilot).
+Content: content_gaps (searches the site shows for but no page answers well), content_brief (outline, questions and
+terms for one topic, then write the draft), internal_link_suggestions (sentences to turn into internal links).
+
+WordPress (sites listed by wp_list_sites; any other CMS gets the audit and a fix list instead): wp_get_page,
+wp_update_seo (SEO title, meta description, focus keyword, canonical, noindex in Yoast or Rank Math),
+wp_edit_content (exact find-and-replace, or sections added at the start or end), wp_add_internal_links,
+wp_set_schema (JSON-LD), wp_create_draft (new posts and pages, always drafts). Every change tool only previews: show
+the person exactly what will change and only after a clear yes call apply_change with the confirm_token (with
+confirm_large_change=true only after they agreed to the flagged items). apply_change returns an undo_token:
+undo_change(undo_token) previews putting it back (7 days). Never publish, and never change a page the person
+hasn't seen the preview for. Write content in the business's own voice with real specifics, not filler.
 
 Be honest about certainty: extra-click numbers are estimates from typical click rates by position, and no tool can
 guarantee rankings in Google, AI Overviews or ChatGPT. If a tool says the sign-in lacks Search Console or Analytics,
@@ -528,10 +542,17 @@ def _register_gmb_tools(mcp: FastMCP, settings: Settings, ads: AdsGateway, provi
 SEO_SHARED_GA4_TOOLS = ("ga4_list_properties", "ga4_report")
 
 
+# The SEO connector's only changes are WordPress ones; it shares apply and undo with the other connectors.
+SEO_SHARED_WRITE_TOOLS = ("apply_change", "undo_change")
+
+
 def _register_seo_tools(mcp: FastMCP, settings: Settings, ads: AdsGateway, provider, run) -> None:
-    """Search Console, GA4 reports and on-page audits. Read only: no change, apply or undo tools."""
+    """Search Console, GA4 reports, on-page audits, content planning, and WordPress changes (preview -> apply -> undo)."""
     sink = FastMCP("tools-not-exposed")
     w = register_write_tools(sink, settings, ads, provider.sealer, run)
+    for name in SEO_SHARED_WRITE_TOOLS:
+        t = sink._tool_manager.get_tool(name)
+        mcp.add_tool(t.fn, name=t.name, description=t.description, annotations=t.annotations)
     mcp.zyppia_writer = w
     apis = GoogleApis(ads)
     w.apis = apis
@@ -541,7 +562,9 @@ def _register_seo_tools(mcp: FastMCP, settings: Settings, ads: AdsGateway, provi
     for name in SEO_SHARED_GA4_TOOLS:
         t = sink._tool_manager.get_tool(name)
         mcp.add_tool(t.fn, name=t.name, description=t.description, annotations=t.annotations)
-    register_seo_tools(mcp, w, settings, sc, ga)
+    seo = register_seo_tools(mcp, w, settings, sc, ga)
+    register_content_tools(mcp, w, seo)
+    register_wordpress_tools(mcp, w, settings)
 
 
 def _finish(mcp: FastMCP, provider, ads: AdsGateway) -> FastMCP:

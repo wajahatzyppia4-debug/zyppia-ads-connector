@@ -57,6 +57,9 @@ class Settings:
     connector: str = "ads"
     # Optional Google API key for PageSpeed Insights (Core Web Vitals). Without one Google's shared quota is used.
     pagespeed_api_key: str | None = None
+    # Zyppia SEO: WordPress sites it may change, {host: (site address, user name, application password)}.
+    # From WP_SITES, one site per line: "https://example.com username xxxx xxxx xxxx xxxx xxxx xxxx".
+    wp_sites: dict[str, tuple[str, str, str]] = field(default_factory=dict)
 
     access_token_ttl: int = 3600
     refresh_token_ttl: int = 60 * 60 * 24 * 30
@@ -119,7 +122,25 @@ def load_settings() -> Settings:
         places_api_key=os.environ.get("PLACES_API_KEY") or None,
         connector=_connector(os.environ.get("CONNECTOR")),
         pagespeed_api_key=os.environ.get("PAGESPEED_API_KEY") or None,
+        wp_sites=wp_sites(os.environ.get("WP_SITES")),
     )
+
+
+def wp_sites(value: str | None) -> dict[str, tuple[str, str, str]]:
+    """'https://a.com user xxxx xxxx ...' per line -> {'a.com': ('https://a.com', 'user', 'xxxx xxxx ...')}.
+    Blank lines and lines starting with # are skipped; a line without a password is an error."""
+    out: dict[str, tuple[str, str, str]] = {}
+    for n, line in enumerate((value or "").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) < 3 or not parts[0].startswith("https://"):
+            raise RuntimeError(f"WP_SITES line {n} must be 'https://site address  user  application password'.")
+        base = parts[0].rstrip("/")
+        host = base.split("://", 1)[1].split("/", 1)[0].lower().removeprefix("www.")
+        out[host] = (base, parts[1], " ".join(parts[2:]))
+    return out
 
 
 def _connector(value: str | None) -> str:

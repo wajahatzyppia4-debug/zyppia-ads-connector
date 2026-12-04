@@ -244,6 +244,12 @@ def parse(html: str, url: str) -> dict[str, Any]:
         "images": len(p.images),
         "images_missing_alt": sum(1 for _, alt in p.images if alt is None or not alt.strip()),
         "schema": p.schema_types(),
+        "published": bool(p.meta.get("article:published_time") or any('"datePublished"' in b for b in p.jsonld)),
+        "modified": bool(p.meta.get("article:modified_time") or any('"dateModified"' in b for b in p.jsonld)),
+        "author": bool(p.meta.get("author") or any('"author"' in b for b in p.jsonld)),
+        "same_as": any('"sameAs"' in b for b in p.jsonld),
+        "bing_verified": bool(p.meta.get("msvalidate.01")),
+        "html_bytes": len(html),
     }
 
 
@@ -340,7 +346,7 @@ ISSUES = {
 SEV_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 
-def crawl(start_url: str, max_pages: int = 50, use_sitemap: bool = True) -> dict[str, Any]:
+def crawl(start_url: str, max_pages: int = 50, use_sitemap: bool = True, keep_pages: bool = False) -> dict[str, Any]:
     if not start_url.startswith(("http://", "https://")):
         start_url = "https://" + start_url.strip().strip("/")
     home = safe_fetch(start_url)
@@ -389,8 +395,11 @@ def crawl(start_url: str, max_pages: int = 50, use_sitemap: bool = True) -> dict
                     if target not in queued and not SKIP_EXT.search(urlparse(target).path):
                         queued.add(target)
                         queue.append(target)
-    return analyse(base, pages, inlinks, sm_urls, sm_problems, robots, blocked,
-                   stopped_early=bool(queue) and len(pages) < max_pages)
+    out = analyse(base, pages, inlinks, sm_urls, sm_problems, robots, blocked,
+                  stopped_early=bool(queue) and len(pages) < max_pages)
+    if keep_pages:  # for other tools (internal links, AI readiness); never returned to Claude as is
+        out["_pages"], out["_inlinks"] = pages, inlinks
+    return out
 
 
 def analyse(base, pages, inlinks, sm_urls, sm_problems, robots, blocked, stopped_early=False) -> dict[str, Any]:

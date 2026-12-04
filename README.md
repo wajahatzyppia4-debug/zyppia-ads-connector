@@ -187,8 +187,8 @@ All of these only read, except `ga4_create_audience`, which previews like every 
 
 ### Zyppia SEO connector (a separate connector, `CONNECTOR=seo`)
 
-Search Console, GA4 and on-page audits for client websites, ending in a ranked SEO to-do list. All read only.
-Setup: docs/DEPLOY.md, Phase 7.
+Search Console, GA4 and on-page audits for client websites, ending in a ranked SEO to-do list, plus content planning
+and WordPress fixes with preview, apply and undo. Setup: docs/DEPLOY.md, Phases 7 and 8.
 
 | Tool | What it does |
 | --- | --- |
@@ -207,9 +207,30 @@ Setup: docs/DEPLOY.md, Phase 7.
 | `page_audit` | One page against its target search: 0-100 score and fixes, plus the searches it already shows for but doesn't cover |
 | `cwv_report` | Core Web Vitals (real-user LCP, INP, CLS) and the biggest speed fixes, from PageSpeed Insights |
 
-Click gains are estimates from typical click rates by position, and the tools say so. Later phases (planned): WordPress
-fixes with preview, apply and undo; content gaps and briefs; backlink opportunities; AI answer visibility checks and
-Google update tracking.
+Click gains are estimates from typical click rates by position, and the tools say so.
+
+**Content and AI readiness (any CMS, read only)**
+
+| Tool | What it does |
+| --- | --- |
+| `internal_link_suggestions` | Pages that should link to a target page (or the site's top pages needing links): the source page, the exact anchor text already in its copy, and why (the source's relevance and the target's Search Console demand) |
+| `content_gaps` | Search Console searches with impressions and no page that covers them, grouped into topics with intent, demand and whether to make a new page or extend an existing one |
+| `content_brief` | A brief for one topic: target and related searches, questions people ask, the heading outline, the page to extend or create, internal links to add, schema and AI answer tips |
+| `ai_readiness_audit` | How easy the site is for ChatGPT, Perplexity, Gemini and AI Overviews to use: AI crawler access, llms.txt, schema, author and date signals, answer-first sections, FAQs, page weight, Bing verification, with fixes |
+
+**WordPress (needs the Zyppia SEO Helper plugin, Phase 8)**
+
+| Tool | What it does |
+| --- | --- |
+| `wp_list_sites`, `wp_get_page` | Connected sites; one page's SEO fields, SEO plugin, builder and (optionally) content |
+| `wp_update_seo` | SEO title, meta description, focus keyword, canonical, noindex (Yoast, Rank Math or the helper's own) |
+| `wp_set_schema` | JSON-LD schema for a page (FAQ, Article, LocalBusiness, ...) |
+| `wp_edit_content` | Exact find-and-replace edits, or text added at the top or bottom; refused if the page changed since the preview |
+| `wp_add_internal_links` | Turns existing text into links to other pages of the site, only in plain text (never in headings, buttons or links) |
+| `wp_create_draft` | A new post or page, always as a draft, with its SEO fields |
+| `apply_change`, `undo_change` | Make a previewed change; undo it within 7 days (page text comes back from the backup the helper made) |
+
+Later phases (planned): backlink opportunities; AI answer visibility checks and Google update tracking.
 
 ## How it works
 
