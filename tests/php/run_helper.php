@@ -1,0 +1,88 @@
+<?php
+// Exercises wordpress/zyppia-seo-helper with a tiny fake WordPress (no database). Run by tests/test_wordpress.py:
+//   php run_helper.php <engine: yoast|rankmath|none>
+// Prints one JSON object with what each route answered.
+
+$engine = $argv[1] ?? 'none';
+if ($engine === 'yoast') {
+	define('WPSEO_VERSION', '25.0');
+} elseif ($engine === 'rankmath') {
+	define('RANK_MATH_VERSION', '1.0.250');
+}
+define('ABSPATH', __DIR__);
+
+class WP_Error {
+	public $code; public $message; public $data;
+	function __construct($code, $message, $data = array()) { $this->code = $code; $this->message = $message; $this->data = $data; }
+}
+class WP_REST_Request {
+	private $p;
+	function __construct($p) { $this->p = $p; }
+	function get_param($k) { return $this->p[$k] ?? null; }
+	function has_param($k) { return array_key_exists($k, $this->p); }
+}
+class WP_User { public $user_login = 'editor'; }
+
+$META = array();
+$POSTS = array(
+	7 => (object) array('ID' => 7, 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Desert Safari',
+		'post_content' => '<p>Book a desert safari today.</p>', 'post_modified_gmt' => '2026-11-01 10:00:00'),
+);
+$ACTIONS = array();
+$ROUTES = array();
+$CAN = true;
+
+function add_action($hook, $fn, $prio = 10) { global $ACTIONS; $ACTIONS[$hook][] = $fn; }
+function add_filter($hook, $fn, $prio = 10) { add_action($hook, $fn, $prio); }
+function register_rest_route($ns, $route, $args) { global $ROUTES; $ROUTES[$route] = $args; }
+function current_user_can($cap, $id = null) { global $CAN; return $CAN; }
+function get_post($id) { global $POSTS; return $POSTS[(int) $id] ?? null; }
+function get_post_meta($id, $key, $single) { global $META; return $META[$id][$key] ?? ''; }
+function update_post_meta($id, $key, $value) { global $META; $META[$id][$key] = $value; return true; }
+function delete_post_meta($id, $key) { global $META; unset($META[$id][$key]); return true; }
+function wp_slash($v) { return $v; }
+function sanitize_text_field($v) { return trim(strip_tags($v)); }
+function is_wp_error($v) { return $v instanceof WP_Error; }
+function get_post_type_object($t) { return (object) array('rest_base' => $t === 'page' ? 'pages' : 'posts'); }
+function get_the_title($p) { return $p->post_title; }
+function get_permalink($p) { return 'https://dxbtravel.com/desert-safari/'; }
+function has_blocks($c) { return strpos($c, '<!-- wp:') !== false; }
+function wp_generate_password($n, $s) { return substr(md5((string) mt_rand()), 0, $n); }
+function url_to_postid($u) { return strpos($u, 'desert-safari') !== false ? 7 : 0; }
+function home_url($p = '') { return 'https://dxbtravel.com' . $p; }
+function untrailingslashit($s) { return rtrim($s, '/'); }
+function get_option($k) { return 0; }
+function get_bloginfo($k) { return '6.8'; }
+function wp_get_current_user() { return new WP_User(); }
+function wp_update_post($arr, $err) { global $POSTS; $POSTS[$arr['ID']]->post_content = $arr['post_content']; return $arr['ID']; }
+
+require dirname(__DIR__, 2) . '/wordpress/zyppia-seo-helper/zyppia-seo-helper.php';
+foreach ($ACTIONS['rest_api_init'] as $fn) { $fn(); }
+
+function call($route, $params) {
+	global $ROUTES;
+	$r = $ROUTES[$route];
+	if (!call_user_func($r['permission_callback'])) { return 'forbidden'; }
+	$out = call_user_func($r['callback'], new WP_REST_Request($params));
+	return $out instanceof WP_Error ? array('error' => $out->code, 'status' => $out->data['status'] ?? null) : $out;
+}
+
+$res = array();
+$res['status'] = call('/status', array());
+$res['resolve'] = call('/resolve', array('url' => 'https://dxbtravel.com/desert-safari/', 'content' => 1));
+$res['resolve_missing'] = call('/resolve', array('url' => 'https://dxbtravel.com/category/x/'));
+$res['seo_set'] = call('/seo', array('id' => 7, 'seo_title' => 'Desert Safari Dubai | From AED 99', 'meta_description' => 'Evening safari.', 'noindex' => true, 'schema' => '{"@type":"FAQPage"}'));
+$res['seo_read'] = zyppia_seo_read(7);
+$res['seo_undo'] = call('/seo', array('id' => 7) + $res['seo_set']['previous']);
+$res['seo_after_undo'] = zyppia_seo_read(7);
+$md5 = md5('<p>Book a desert safari today.</p>');
+$res['content_conflict'] = call('/content', array('id' => 7, 'content' => 'x', 'expect_md5' => 'nope'));
+$res['content'] = call('/content', array('id' => 7, 'content' => '<p>New text.</p>', 'expect_md5' => $md5));
+$res['content_now'] = get_post(7)->post_content;
+$res['restore'] = call('/restore', array('id' => 7, 'backup_key' => $res['content']['backup_key']));
+$res['content_restored'] = get_post(7)->post_content;
+$res['restore_missing'] = call('/restore', array('id' => 7, 'backup_key' => 'nope'));
+$res['raw_meta'] = $META[7];
+$CAN = false;
+$res['no_rights'] = call('/seo', array('id' => 7, 'seo_title' => 'x'));
+echo json_encode($res);

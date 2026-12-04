@@ -207,10 +207,15 @@ class Writer:
         self.run = None  # set by register_write_tools
         self.gtm = None  # Tag Manager gateway (gtm.GtmGateway), set by register_gtm_tools
         self.apis = None  # Analytics / Search Console / Merchant Center (google_apis.GoogleApis), phase 5
+        self.wp = None  # WordPress sites (wordpress.WordPress), Zyppia SEO
 
     def step_runner(self, steps: list[dict[str, Any]]):
-        """Steps with an 'a' (API) key are phase 5 Google API steps; the rest are Tag Manager steps."""
-        runner = self.apis if any(st.get("a") for st in steps) else self.gtm
+        """Steps with a: 'wp' are WordPress steps (wordpress.py), other 'a' (API) keys are phase 5 Google API steps,
+        the rest are Tag Manager steps."""
+        if any(st.get("a") == "wp" for st in steps):
+            runner = self.wp
+        else:
+            runner = self.apis if any(st.get("a") for st in steps) else self.gtm
         if runner is None:
             raise AdsError("That Google service isn't set up on this server.")
         return runner
@@ -296,6 +301,8 @@ class Writer:
                                "operations": len(ch.ops), "tag_manager_steps": len(ch.gtm), "large": ch.large}))
         if ch.ops:
             status = "preview_ok (Google checked it, nothing changed yet)"
+        elif any(st.get("a") == "wp" for st in ch.gtm):
+            status = "preview_ok (checked by the connector; WordPress has no test mode, so nothing changed yet)"
         elif any(st.get("a") for st in ch.gtm):
             status = "preview_ok (checked by the connector; this Google service has no test mode, so nothing changed yet)"
         else:
