@@ -14,6 +14,7 @@ SERVICE="${SERVICE:-zyppia-seo-connector}"
 REGION="${REGION:-us-central1}"
 TOKEN_SECRET="zyppia-seo-token-key"
 PAGESPEED_SECRET="zyppia-pagespeed-api-key"
+BRAVE_SECRET="zyppia-brave-api-key"
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '\n\033[31mSTOPPED: %s\033[0m\n' "$*"; exit 1; }
@@ -80,6 +81,12 @@ if gcloud secrets describe "$PAGESPEED_SECRET" >/dev/null 2>&1; then
   SECRETS="${SECRETS},PAGESPEED_API_KEY=${PAGESPEED_SECRET}:latest"
 else
   echo "Note: no $PAGESPEED_SECRET secret, so cwv_report uses Google's shared PageSpeed quota (DEPLOY.md, 7c)."
+fi
+if gcloud secrets describe "$BRAVE_SECRET" >/dev/null 2>&1; then
+  gcloud secrets add-iam-policy-binding "$BRAVE_SECRET" --member="$SA" --role=roles/secretmanager.secretAccessor >/dev/null
+  SECRETS="${SECRETS},BRAVE_API_KEY=${BRAVE_SECRET}:latest"
+else
+  echo "Note: no $BRAVE_SECRET secret, so link prospecting can't search the web yet (DEPLOY.md, Phase 9)."
 fi
 # WordPress logins: the server reads this secret and adds a version when a site is connected with one click
 WP_SECRET="zyppia-wp-sites"

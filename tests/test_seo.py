@@ -26,7 +26,8 @@ SEO_WRITE_TOOLS = {
 }
 SEO_TOOLS |= SEO_WRITE_TOOLS | {
     "wp_list_sites", "wp_get_page", "wp_connect_site", "internal_link_suggestions", "content_gaps", "content_brief",
-    "ai_readiness_audit",
+    "ai_readiness_audit", "link_prospects", "unlinked_mentions", "broken_link_opportunities", "free_link_sources",
+    "outreach_draft", "link_check",
 }
 SITE = "sc-domain:dxbtravel.com"
 SITES = {"siteEntry": [{"siteUrl": SITE, "permissionLevel": "siteOwner"}]}
