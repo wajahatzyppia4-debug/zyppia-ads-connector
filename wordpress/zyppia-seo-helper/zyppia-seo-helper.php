@@ -2,13 +2,15 @@
 /**
  * Plugin Name: Zyppia SEO Helper
  * Description: Lets the Zyppia SEO connector read and change SEO titles, descriptions, focus keywords, canonicals, noindex and schema (Yoast SEO, Rank Math or none), and back up a page's content before it edits it, so every change can be undone.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Requires at least: 5.6
  * Requires PHP: 7.4
  * Author: Zyppia
  * License: GPLv2 or later
  *
  * Every route needs a logged-in user (the connector uses an Application Password) who can edit the post.
+ * Connecting is one click: Claude gives a link to Tools > Zyppia SEO with the connector's address; an Editor or
+ * Administrator clicks Approve, and this plugin makes an Application Password for them and sends it to the connector.
  * Nothing here runs for visitors except printing the page's JSON-LD schema, if one was set.
  */
 
@@ -16,7 +18,7 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
-const ZYPPIA_SEO_VERSION = '1.0.0';
+const ZYPPIA_SEO_VERSION = '1.1.0';
 const ZYPPIA_SEO_SCHEMA_KEY = '_zyppia_schema';
 const ZYPPIA_SEO_BACKUPS_KEY = '_zyppia_backups';
 const ZYPPIA_SEO_MAX_BACKUPS = 10;
@@ -329,4 +331,107 @@ add_action('wp', function () {
 	if (zyppia_seo_engine() === 'none' && is_singular() && get_post_meta(get_queried_object_id(), '_zyppia_canonical', true)) {
 		remove_action('wp_head', 'rel_canonical');
 	}
+});
+
+// ------------------------------------------------------------------ one-click connect (Tools > Zyppia SEO)
+
+const ZYPPIA_SEO_APP_NAME = 'Zyppia SEO';
+
+/** Only a Zyppia SEO connector on Google Cloud Run may receive a login (filter zyppia_seo_allowed_connector to change). */
+function zyppia_seo_connector_ok($url) {
+	$p = wp_parse_url($url);
+	$ok = $p && ($p['scheme'] ?? '') === 'https' && empty($p['user']) && empty($p['port'])
+		&& preg_match('/^zyppia-seo-connector[a-z0-9-]*\.([a-z0-9-]+\.)*run\.app$/', strtolower($p['host'] ?? ''));
+	return (bool) apply_filters('zyppia_seo_allowed_connector', $ok, $url);
+}
+
+/** The login the connector should use: the user name, or the email when the name has a space. */
+function zyppia_seo_login($user) {
+	return preg_match('/\s/', $user->user_login) ? $user->user_email : $user->user_login;
+}
+
+function zyppia_seo_connect($connector, $state) {
+	$user = wp_get_current_user();
+	if (!class_exists('WP_Application_Passwords') || !wp_is_application_passwords_available_for_user($user)) {
+		return new WP_Error('no_app_passwords', 'Application Passwords are turned off on this site (often by a security plugin, or the site is not on https). Turn them on and try again.');
+	}
+	$made = WP_Application_Passwords::create_new_application_password($user->ID, array('name' => ZYPPIA_SEO_APP_NAME));
+	if (is_wp_error($made)) {
+		return $made;
+	}
+	list($password, $item) = $made;
+	$resp = wp_remote_post(untrailingslashit($connector) . '/wp/connect', array(
+		'timeout' => 45,
+		'redirection' => 0,
+		'headers' => array('Content-Type' => 'application/json'),
+		'body' => wp_json_encode(array(
+			'state' => $state,
+			'site_url' => untrailingslashit(home_url()),
+			'login' => zyppia_seo_login($user),
+			'password' => $password,
+			'helper_version' => ZYPPIA_SEO_VERSION,
+		)),
+	));
+	$body = is_wp_error($resp) ? null : json_decode(wp_remote_retrieve_body($resp), true);
+	if (!is_array($body) || empty($body['ok'])) {
+		WP_Application_Passwords::delete_application_password($user->ID, $item['uuid']);
+		$msg = is_wp_error($resp) ? $resp->get_error_message() : ($body['message'] ?? ('The connector answered ' . wp_remote_retrieve_response_code($resp) . '.'));
+		return new WP_Error('connect_failed', $msg);
+	}
+	// Approving again replaces the old login: remove this user's older Zyppia SEO passwords.
+	foreach (WP_Application_Passwords::get_user_application_passwords($user->ID) as $old) {
+		if ($old['name'] === ZYPPIA_SEO_APP_NAME && $old['uuid'] !== $item['uuid']) {
+			WP_Application_Passwords::delete_application_password($user->ID, $old['uuid']);
+		}
+	}
+	return $body;
+}
+
+function zyppia_seo_connect_page() {
+	if (!current_user_can('edit_others_posts')) {
+		wp_die('You need to be an Editor or Administrator to connect Zyppia SEO.');
+	}
+	$connector = isset($_REQUEST['connector']) ? esc_url_raw(wp_unslash($_REQUEST['connector'])) : '';
+	$state = isset($_REQUEST['state']) ? sanitize_text_field(wp_unslash($_REQUEST['state'])) : '';
+	echo '<div class="wrap"><h1>Zyppia SEO</h1>';
+	if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+		check_admin_referer('zyppia_seo_connect');
+		$result = zyppia_seo_connector_ok($connector) && $state ? zyppia_seo_connect($connector, $state)
+			: new WP_Error('bad_link', 'This link is not from a Zyppia SEO connector.');
+		if (is_wp_error($result)) {
+			echo '<div class="notice notice-error"><p><strong>Not connected.</strong> ' . esc_html($result->get_error_message()) . '</p></div>';
+		} else {
+			echo '<div class="notice notice-success"><p><strong>' . esc_html(home_url()) . ' is connected to Zyppia SEO.</strong> ' . esc_html($result['message'] ?? '') . '</p></div>';
+			echo '<p>Claude can now preview SEO fixes here. Nothing changes on this site until you say yes in Claude, and every change can be undone for 7 days. To disconnect, revoke the &ldquo;' . esc_html(ZYPPIA_SEO_APP_NAME) . '&rdquo; Application Password in <a href="' . esc_url(admin_url('profile.php#application-passwords-section')) . '">your profile</a>.</p>';
+		}
+		echo '</div>';
+		return;
+	}
+	if (!$connector || !$state) {
+		echo '<p>Version ' . esc_html(ZYPPIA_SEO_VERSION) . ', SEO fields stored in: <strong>' . esc_html(zyppia_seo_engine()) . '</strong>.</p>';
+		echo '<p>To connect this site, ask Claude (Zyppia SEO): <em>&ldquo;Connect ' . esc_html(wp_parse_url(home_url(), PHP_URL_HOST)) . '&rdquo;</em> and open the link it gives you.</p></div>';
+		return;
+	}
+	if (!zyppia_seo_connector_ok($connector)) {
+		echo '<div class="notice notice-error"><p>This link does not point to a Zyppia SEO connector, so it was ignored.</p></div></div>';
+		return;
+	}
+	$user = wp_get_current_user();
+	echo '<p>Connect <strong>' . esc_html(home_url()) . '</strong> to the Zyppia SEO connector at <code>' . esc_html(wp_parse_url($connector, PHP_URL_HOST)) . '</code>?</p>';
+	echo '<p>This makes an Application Password called &ldquo;' . esc_html(ZYPPIA_SEO_APP_NAME) . '&rdquo; for your user (<strong>' . esc_html($user->user_login) . '</strong>) and sends it only to that address. Changes are made as you, only after a yes in Claude, and can be undone.</p>';
+	echo '<form method="post">';
+	wp_nonce_field('zyppia_seo_connect');
+	echo '<input type="hidden" name="connector" value="' . esc_attr($connector) . '">';
+	echo '<input type="hidden" name="state" value="' . esc_attr($state) . '">';
+	submit_button('Approve', 'primary', 'submit', false);
+	echo '</form></div>';
+}
+
+add_action('admin_menu', function () {
+	add_management_page('Zyppia SEO', 'Zyppia SEO', 'edit_others_posts', 'zyppia-seo-connect', 'zyppia_seo_connect_page');
+});
+
+add_filter('plugin_action_links_' . plugin_basename(__FILE__), function ($links) {
+	array_unshift($links, '<a href="' . esc_url(admin_url('tools.php?page=zyppia-seo-connect')) . '">Connect</a>');
+	return $links;
 });

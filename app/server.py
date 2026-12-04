@@ -172,7 +172,8 @@ quoted by ChatGPT search, AI Overviews, Perplexity and Copilot).
 Content: content_gaps (searches the site shows for but no page answers well), content_brief (outline, questions and
 terms for one topic, then write the draft), internal_link_suggestions (sentences to turn into internal links).
 
-WordPress (sites listed by wp_list_sites; any other CMS gets the audit and a fix list instead): wp_get_page,
+WordPress (sites listed by wp_list_sites; any other CMS gets the audit and a fix list instead). To connect a site, use
+wp_connect_site and give the person its link: they click Approve in WordPress (never ask for a password). wp_get_page,
 wp_update_seo (SEO title, meta description, focus keyword, canonical, noindex in Yoast or Rank Math),
 wp_edit_content (exact find-and-replace, or sections added at the start or end), wp_add_internal_links,
 wp_set_schema (JSON-LD), wp_create_draft (new posts and pages, always drafts). Every change tool only previews: show

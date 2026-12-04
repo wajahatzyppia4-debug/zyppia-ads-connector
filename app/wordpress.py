@@ -1,7 +1,9 @@
 """Zyppia SEO, phase 2: changing WordPress sites safely.
 
-Each site is listed in WP_SITES with a WordPress user and an Application Password (Users > Profile > Application
-Passwords), and runs the small Zyppia SEO Helper plugin (wordpress/zyppia-seo-helper). The plugin writes SEO
+Each site runs the small Zyppia SEO Helper plugin (wordpress/zyppia-seo-helper) and is connected with one click:
+wp_connect_site gives a link to the plugin's Approve page, which makes an Application Password for the person who
+approves and sends it straight to this server (/wp/connect). The logins are kept in a Secret Manager secret
+(WP_SECRET); WP_SITES / scripts/wp-site.sh still work for adding a site by hand. The plugin writes SEO
 fields into Yoast SEO or Rank Math (or stores and prints them itself), and backs up a page's content before every
 edit so it can be put back.
 
@@ -15,19 +17,24 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from typing import Annotated, Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
+import anyio
 import httpx
 from pydantic import Field
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from .ads import AdsError
-from .config import Settings
+from .config import Settings, wp_sites
 from .google_apis import fill
 from .research import check_url
+from .wp_store import SecretStore, StoreError
 from .writes import PREVIEW, Change, PartialChange, Writer
 
 def web_url(url: str) -> str:
@@ -46,6 +53,10 @@ SEO_FIELDS = ("seo_title", "meta_description", "focus_keyword", "canonical", "no
 LABELS = {"seo_title": "SEO title", "meta_description": "meta description", "focus_keyword": "focus keyword",
           "canonical": "canonical", "noindex": "noindex", "schema": "schema (JSON-LD)"}
 MAX_CONTENT = 1_500_000
+CONNECT_PAGE = "wp-admin/tools.php?page=zyppia-seo-connect"
+CONNECT_TTL = 2 * 60 * 60
+REFRESH_EVERY = 60
+NOT_CONNECTED = "Connect it with wp_connect_site (one click in WordPress)."
 
 
 def _host(value: str) -> str:
@@ -71,21 +82,118 @@ def _context(text: str, start: int, end: int, pad: int = 60) -> str:
     return " ".join(snippet.split())
 
 
+def _serialise(sites: dict[str, tuple[str, str, str]]) -> str:
+    lines = ["# Zyppia SEO WordPress sites: address, login, application password (one per line)"]
+    lines += [f"{b} {u} {p}" for b, u, p in (sites[h] for h in sorted(sites))]
+    return "\n".join(lines) + "\n"
+
+
 class WordPress:
-    def __init__(self, settings: Settings):
-        self.sites = settings.wp_sites
+    def __init__(self, settings: Settings, store: SecretStore | None = None, http=None):
+        self.sites = dict(settings.wp_sites)
+        secret = getattr(settings, "wp_secret", None)
+        self.store = store or (SecretStore(secret) if secret else None)
+        self.http = http or httpx.request
+        self._loaded = 0.0
+
+    # ------------------------------------------------------------- the list of sites
+
+    def refresh(self, force: bool = False) -> None:
+        """Re-read the saved sites (another server instance may have connected one)."""
+        if not self.store or (not force and time.time() - self._loaded < REFRESH_EVERY):
+            return
+        try:
+            self.sites = {**self.sites, **wp_sites(self.store.load())}
+            self._loaded = time.time()
+        except (StoreError, RuntimeError, KeyError, ValueError):
+            pass  # keep what we have; saving reports problems clearly
+
+    def save_site(self, base: str, login: str, password: str) -> str:
+        if not self.store:
+            raise AdsError("This server can't save WordPress sites yet. Run 'bash seo.sh' once in Cloud Shell.")
+        host = _host(base)
+        try:
+            current = wp_sites(self.store.load())
+        except StoreError as e:
+            raise AdsError(str(e)) from None
+        current[host] = (base, login, password)
+        try:
+            self.store.save(_serialise(current))
+        except StoreError as e:
+            raise AdsError(str(e)) from None
+        self.sites = {**self.sites, **current}
+        self._loaded = time.time()
+        return host
+
+    # ------------------------------------------------------------- one-click connect
+
+    def connect_link(self, ref: str, user: str, sealer, public_url: str) -> dict[str, Any]:
+        base = ref.strip()
+        if "://" not in base:
+            base = "https://" + base
+        u = urlparse(base)
+        if u.scheme != "https" or not u.hostname or "." not in u.hostname:
+            raise AdsError("Give the site's https address, e.g. https://example.com")
+        base = f"https://{u.netloc}"
+        state = sealer.seal("wpc", {"h": _host(base), "u": user}, ttl=CONNECT_TTL)
+        link = f"{base}/{CONNECT_PAGE}&" + urlencode({"connector": public_url, "state": state})
+        self.refresh(force=True)
+        out: dict[str, Any] = {
+            "site": base, "connect_link": link, "link_expires_in": "2 hours",
+            "steps": [
+                "Make sure the Zyppia SEO Helper plugin (version 1.1 or later) is active on the site.",
+                "Open the link while logged in to WordPress as an Editor or Administrator.",
+                "Check the site and the Zyppia SEO address, then click Approve. Nothing else is needed.",
+            ],
+            "plugin_zip": PLUGIN_ZIP,
+        }
+        if _host(base) in self.sites:
+            out["note"] = "This site is already connected; approving again replaces its login."
+        return out
+
+    def connect(self, body: dict[str, Any], sealer) -> tuple[int, dict[str, Any]]:
+        """The plugin's POST to /wp/connect: check the link, check the login works, save it."""
+        state = sealer.unseal("wpc", str(body.get("state") or ""))
+        if not state:
+            return 400, {"ok": False, "message": "This connect link has expired or isn't valid. Ask Claude for a new one."}
+        site_url = str(body.get("site_url") or "").strip().rstrip("/")
+        login, password = str(body.get("login") or "").strip(), str(body.get("password") or "").strip()
+        if not site_url.startswith("https://") or not login or not password or len(login.split()) != 1:
+            return 400, {"ok": False, "message": "The site sent an incomplete login. Update the Zyppia SEO Helper plugin."}
+        if _host(site_url) != state["h"]:
+            return 400, {"ok": False, "message": f"This link was made for {state['h']}, not {_host(site_url)}."}
+        password = "".join(password.split())
+        verified = True
+        try:
+            r = self.http("GET", f"{site_url}/wp-json/{HELPER}/status", auth=(login, password), timeout=20,
+                          headers={"User-Agent": "ZyppiaSEOConnector/1.0"}, follow_redirects=False)
+            if r.status_code in (401, 403):
+                return 400, {"ok": False, "message": (
+                    "Zyppia SEO couldn't sign in with the new Application Password. A security plugin or the host "
+                    "may block Application Passwords or the REST API.")}
+            verified = r.status_code == 200
+        except httpx.HTTPError:
+            verified = False  # some hosts can't take a second request while this one waits; the login is still fine
+        try:
+            host = self.save_site(site_url, login, password)
+        except AdsError as e:
+            return 500, {"ok": False, "message": str(e)}
+        msg = "Connected. Go back to Claude and ask: \"List my WordPress sites\"."
+        return 200, {"ok": True, "site": host, "verified": verified, "connected_by": state.get("u"), "message": msg}
 
     # ------------------------------------------------------------- talking to a site
 
     def site(self, ref: str) -> str:
-        """The WP_SITES key (host) for a site address, a page address on it, or the host."""
-        if not self.sites:
-            raise AdsError("No WordPress sites are connected yet. Add one with scripts/wp-site.sh (DEPLOY.md, Phase 8).")
+        """The saved key (host) for a site address, a page address on it, or the host."""
         host = _host(ref)
+        if host not in self.sites:
+            self.refresh(force=True)
+        if not self.sites:
+            raise AdsError(f"No WordPress sites are connected yet. {NOT_CONNECTED}")
         if host in self.sites:
             return host
         raise AdsError(f"{host or ref} isn't a connected WordPress site. Connected: {', '.join(sorted(self.sites))}. "
-                       "Add it with scripts/wp-site.sh (DEPLOY.md, Phase 8).")
+                       f"{NOT_CONNECTED}")
 
     def call(self, host: str, method: str, path: str, params: dict[str, Any] | None = None,
              body: dict[str, Any] | None = None) -> Any:
@@ -98,7 +206,7 @@ class WordPress:
             raise AdsError(f"{base} didn't answer ({type(e).__name__}). Is the site up?") from None
         if r.status_code in (301, 302, 307, 308):
             raise AdsError(f"{base} redirects its API to {r.headers.get('location')}. Update the site's address in "
-                           "WP_SITES to the final https address (scripts/wp-site.sh).")
+                           "connect the final https address again (wp_connect_site).")
         if r.status_code >= 400:
             try:
                 err = r.json()
@@ -115,8 +223,8 @@ class WordPress:
     @staticmethod
     def explain(base: str, status: int, code: str, msg: str, path: str) -> str:
         if status == 401 or code in ("rest_not_logged_in", "incorrect_password", "invalid_username"):
-            return (f"{base} refused the login: {msg} Check the user name and Application Password in WP_SITES "
-                    "(scripts/wp-site.sh), and that a security plugin isn't blocking Application Passwords.")
+            return (f"{base} refused the login: {msg} The Application Password may have been revoked: connect "
+                    "the site again (wp_connect_site), and check a security plugin isn't blocking Application Passwords.")
         if status == 404 and path.startswith(HELPER) and code == "rest_no_route":
             return (f"The Zyppia SEO Helper plugin isn't active on {base}. Install it (Plugins > Add New > Upload "
                     f"Plugin, file from {PLUGIN_ZIP}), activate it, then try again.")
@@ -441,6 +549,28 @@ def register_wordpress_tools(mcp: FastMCP, w: Writer, settings: Settings) -> Wor
     wp = WordPress(settings)
     w.wp = wp
 
+    @mcp.custom_route("/wp/connect", methods=["POST"])
+    async def wp_connect(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "message": "Expected JSON."}, status_code=400)
+        status, out = await anyio.to_thread.run_sync(wp.connect, body, w.sealer)
+        return JSONResponse(out, status_code=status)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def wp_connect_site(
+        site: Annotated[str, Field(description="The WordPress site's address, e.g. https://example.com")],
+    ) -> dict[str, Any]:
+        """Connect a WordPress site in one click: returns a link to the Zyppia SEO Helper plugin's Approve page on
+        that site. The person opens it while logged in to WordPress (Editor or Administrator) and clicks Approve;
+        the plugin makes an Application Password and sends it to this connector. Nobody types a password. Give the
+        person the link and the steps; afterwards wp_list_sites shows the site."""
+        return await w.run("wp_connect_site", None,
+                           lambda user, grt: wp.connect_link(site, user, w.sealer, settings.public_url))
+
     def prepared(tool: str, build):
         return w.run(tool, None, lambda user, grt: w.preview(user, grt, build()))
 
@@ -450,10 +580,11 @@ def register_wordpress_tools(mcp: FastMCP, w: Writer, settings: Settings) -> Wor
         Helper plugin is active, which SEO plugin stores the fields (Yoast, Rank Math or none) and the user's rights."""
 
         def go(user, grt):
+            wp.refresh(force=True)
             out = [wp.status(h) for h in sorted(wp.sites)]
             res: dict[str, Any] = {"sites": out}
             if not out:
-                res["note"] = "No WordPress sites are connected yet. Add one with scripts/wp-site.sh (DEPLOY.md, Phase 8)."
+                res["note"] = f"No WordPress sites are connected yet. {NOT_CONNECTED}"
             return res
 
         return await w.run("wp_list_sites", None, go)

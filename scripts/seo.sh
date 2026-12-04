@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Zyppia SEO connector: creates (or updates) a separate server for Search Console, GA4 reports and
 # on-page SEO audits. It runs the same code as Zyppia Google Ads with CONNECTOR=seo, so it has only
-# the SEO tools, its own address and its own sign-in. WordPress sites added with wp-site.sh are kept. The Google Ads and GMB servers
+# the SEO tools, its own address and its own sign-in. Connected WordPress sites are kept. The Google Ads and GMB servers
 # are not touched.
 #
 # Run it in Google Cloud Shell (https://shell.cloud.google.com), signed in as the project owner:
@@ -56,11 +56,11 @@ print(env.get("GOOGLE_OAUTH_CLIENT_SECRET", {}).get("valueFrom", {}).get("secret
 IMAGE="$(cat "$ENV_FILE.image")"
 [ -n "$CLIENT_SECRET" ] || fail "The Ads server has no GOOGLE_OAUTH_CLIENT_SECRET secret."
 URL="https://${SERVICE}-${PN}.${REGION}.run.app"
-python3 - "$ENV_FILE" "$URL" <<'PY'
+python3 - "$ENV_FILE" "$URL" "projects/$PN/secrets/zyppia-wp-sites" <<'PY'
 import json, sys
-p, url = sys.argv[1], sys.argv[2]
+p, url, wp_secret = sys.argv[1], sys.argv[2], sys.argv[3]
 env = json.load(open(p))
-env.update({"CONNECTOR": "seo", "PUBLIC_URL": url})
+env.update({"CONNECTOR": "seo", "PUBLIC_URL": url, "WP_SECRET": wp_secret})
 with open(p, "w") as f:
     for k, v in env.items():
         f.write(f"{k}: {json.dumps(v)}\n")
@@ -81,11 +81,15 @@ if gcloud secrets describe "$PAGESPEED_SECRET" >/dev/null 2>&1; then
 else
   echo "Note: no $PAGESPEED_SECRET secret, so cwv_report uses Google's shared PageSpeed quota (DEPLOY.md, 7c)."
 fi
+# WordPress logins: the server reads this secret and adds a version when a site is connected with one click
 WP_SECRET="zyppia-wp-sites"
-if gcloud secrets describe "$WP_SECRET" >/dev/null 2>&1; then
-  gcloud secrets add-iam-policy-binding "$WP_SECRET" --member="$SA" --role=roles/secretmanager.secretAccessor >/dev/null
-  SECRETS="${SECRETS},WP_SITES=${WP_SECRET}:latest"
+if ! gcloud secrets describe "$WP_SECRET" >/dev/null 2>&1; then
+  printf '# Zyppia SEO WordPress sites\n' | gcloud secrets create "$WP_SECRET" --data-file=- >/dev/null
 fi
+for ROLE in roles/secretmanager.secretAccessor roles/secretmanager.secretVersionAdder; do
+  gcloud secrets add-iam-policy-binding "$WP_SECRET" --member="$SA" --role="$ROLE" >/dev/null
+done
+SECRETS="${SECRETS},WP_SITES=${WP_SECRET}:latest"
 echo "OK"
 
 say "3/4 Starting the SEO server from the same build as Google Ads (1 to 2 minutes) ..."

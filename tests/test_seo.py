@@ -25,7 +25,7 @@ SEO_WRITE_TOOLS = {
     "apply_change", "undo_change",
 }
 SEO_TOOLS |= SEO_WRITE_TOOLS | {
-    "wp_list_sites", "wp_get_page", "internal_link_suggestions", "content_gaps", "content_brief",
+    "wp_list_sites", "wp_get_page", "wp_connect_site", "internal_link_suggestions", "content_gaps", "content_brief",
     "ai_readiness_audit",
 }
 SITE = "sc-domain:dxbtravel.com"
