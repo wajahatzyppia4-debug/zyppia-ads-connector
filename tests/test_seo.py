@@ -278,3 +278,13 @@ def test_helpers():
     assert expected_ctr(1.2) == 0.28 and expected_ctr(15) == 0.01 and expected_ctr(40) == 0.003
     assert ai_name("chat.openai.com") == "ChatGPT" and ai_name("gemini.google.com") == "Gemini"
     assert seo_crawl.norm("HTTPS://DXBtravel.com#top") == "https://dxbtravel.com/"
+
+
+@pytest.mark.asyncio
+async def test_health_answers_on_both_paths():
+    from tests.test_flow import BASE, fresh_app
+    app = fresh_app(build_server(make_settings(connector="seo")))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as c:
+        for path in ("/health", "/healthz"):
+            r = await c.get(path)
+            assert r.status_code == 200 and r.json() == {"ok": True}

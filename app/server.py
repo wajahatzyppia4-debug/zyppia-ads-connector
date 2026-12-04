@@ -549,6 +549,12 @@ def _finish(mcp: FastMCP, provider, ads: AdsGateway) -> FastMCP:
     async def google_callback(request: Request):
         return await provider.google_callback(request)
 
+    # Cloud Run's front end reserves paths ending in "z" (it answers /healthz with its own 404 on run.app
+    # addresses), so the scripts check /health. /healthz stays for anything already using it.
+    @mcp.custom_route("/health", methods=["GET"])
+    async def health(request: Request):
+        return JSONResponse({"ok": True})
+
     @mcp.custom_route("/healthz", methods=["GET"])
     async def healthz(request: Request):
         return JSONResponse({"ok": True})
