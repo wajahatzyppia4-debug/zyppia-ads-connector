@@ -44,6 +44,15 @@ def test_helper_plugin_routes(engine, title_key):
     assert r["content_conflict"] == {"error": "zyppia_changed", "status": 409}
     assert r["content_now"] == "<p>New text.</p>" and r["content_restored"] == "<p>Book a desert safari today.</p>"
     assert r["restore_missing"]["status"] == 404 and r["no_rights"] == "forbidden"
+    # one-click connect: only a Zyppia SEO connector on Cloud Run gets a login; a refused connect leaves nothing behind
+    assert r["allowed"] == [True, False, False, False]
+    assert r["connect"]["ok"] is True
+    assert r["sent"] == [{"url": "https://zyppia-seo-connector-1.us-central1.run.app/wp/connect", "body": {
+        "state": "STATE", "site_url": "https://dxbtravel.com", "login": "editor",
+        "password": "abcdEFGHijklMNOPqrstUVWX", "helper_version": "1.1.0"}}]
+    assert r["app_passwords_after_connect"] == ["new1"]  # the older Zyppia SEO password was replaced
+    assert r["connect_failed"] == "This connect link has expired."
+    assert r["app_passwords_after_failure"] == ["new1"]  # the new password from the failed try was deleted
 
 
 def test_plugin_zip_matches_source():
@@ -294,3 +303,125 @@ def test_cluster_and_intent():
                       {"query": "burj khalifa tickets", "impressions": 30}])
     assert [len(g) for g in groups] == [2, 1]
     assert intent(["how long is a safari"]).startswith("guide") and intent(["safari price"]).startswith("service page with")
+
+
+# ------------------------------------------------------------------ one-click connect (server side)
+
+
+class FakeSecret:
+    """Secret Manager over the metadata server, as SecretStore sees it."""
+
+    def __init__(self, text=""):
+        self.versions = [text] if text else []
+        self.status_code = {"status": 200}
+
+    def __call__(self, method, url, **kw):
+        import base64
+
+        import httpx
+        if "metadata.google.internal" in url:
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3600}, request=httpx.Request(method, url))
+        assert kw["headers"]["Authorization"] == "Bearer tok"
+        if url.endswith("/versions/latest:access"):
+            if not self.versions:
+                return httpx.Response(404, json={})
+            return httpx.Response(200, json={"payload": {"data": base64.b64encode(self.versions[-1].encode()).decode()}})
+        if url.endswith(":addVersion"):
+            self.versions.append(base64.b64decode(kw["json"]["payload"]["data"]).decode())
+            return httpx.Response(200, json={})
+        raise AssertionError(url)
+
+
+def connect_setup(site_status=200):
+    import httpx
+
+    from app.wp_store import SecretStore
+    w, _ = make()
+    secret = FakeSecret("https://b.com u p\n")
+    calls = []
+
+    def site_http(method, url, **kw):
+        calls.append((url, kw["auth"]))
+        return httpx.Response(site_status, json={"helper_version": "1.1.0"})
+
+    wp = WordPress(type("S", (), {"wp_sites": {}})(), store=SecretStore("projects/1/secrets/zyppia-wp-sites", secret),
+                   http=site_http)
+    return w, wp, secret, calls
+
+
+def test_connect_link_then_plugin_post_saves_the_site():
+    from urllib.parse import parse_qs, urlparse
+    w, wp, secret, calls = connect_setup()
+    out = wp.connect_link("zwore.pk", U, w.sealer, "https://zyppia-seo-connector-1.us-central1.run.app")
+    link = urlparse(out["connect_link"])
+    assert link.netloc == "zwore.pk" and link.path == "/wp-admin/tools.php"
+    q = parse_qs(link.query)
+    assert q["page"] == ["zyppia-seo-connect"] and q["connector"] == ["https://zyppia-seo-connector-1.us-central1.run.app"]
+    assert wp.sites == {"b.com": ("https://b.com", "u", "p")}  # the link re-read the saved sites
+
+    body = {"state": q["state"][0], "site_url": "https://www.zwore.pk", "login": "editor", "password": "abcd EFGH ijkl"}
+    status, res = wp.connect(body, w.sealer)
+    assert status == 200 and res["ok"] and res["verified"] and res["site"] == "zwore.pk"
+    assert calls == [("https://www.zwore.pk/wp-json/zyppia-seo/v1/status", ("editor", "abcdEFGHijkl"))]
+    saved = wp_sites(secret.versions[-1])
+    assert saved == {"b.com": ("https://b.com", "u", "p"), "zwore.pk": ("https://www.zwore.pk", "editor", "abcdEFGHijkl")}
+    assert wp.site("https://zwore.pk/some-page/") == "zwore.pk"
+
+
+def test_connect_refuses_bad_links_and_logins():
+    w, wp, secret, _ = connect_setup()
+    good = wp.connect_link("https://zwore.pk", U, w.sealer, "https://c.run.app")["connect_link"]
+    from urllib.parse import parse_qs, urlparse
+    state = parse_qs(urlparse(good).query)["state"][0]
+    base = {"state": state, "site_url": "https://zwore.pk", "login": "editor", "password": "pw"}
+    assert wp.connect({**base, "state": "forged"}, w.sealer)[0] == 400
+    assert "made for zwore.pk" in wp.connect({**base, "site_url": "https://other.com"}, w.sealer)[1]["message"]
+    assert wp.connect({**base, "site_url": "http://zwore.pk"}, w.sealer)[0] == 400
+    assert len(secret.versions) == 1  # nothing saved
+    w2, wp2, secret2, _ = connect_setup(site_status=401)
+    st2 = parse_qs(urlparse(wp2.connect_link("zwore.pk", U, w2.sealer, "https://c.run.app")["connect_link"]).query)["state"][0]
+    status, res = wp2.connect({**base, "state": st2}, w2.sealer)
+    assert status == 400 and "couldn't sign in" in res["message"] and len(secret2.versions) == 1
+    with pytest.raises(AdsError, match="https address"):
+        wp.connect_link("http://zwore.pk", U, w.sealer, "https://c.run.app")
+
+
+def test_connect_saves_even_when_the_site_cannot_answer_while_waiting():
+    import httpx
+    w, wp, secret, _ = connect_setup()
+
+    def busy(method, url, **kw):
+        raise httpx.ReadTimeout("busy")
+
+    wp.http = busy
+    from urllib.parse import parse_qs, urlparse
+    st = parse_qs(urlparse(wp.connect_link("zwore.pk", U, w.sealer, "https://c.run.app")["connect_link"]).query)["state"][0]
+    status, res = wp.connect({"state": st, "site_url": "https://zwore.pk", "login": "ed", "password": "pw"}, w.sealer)
+    assert status == 200 and res["verified"] is False and "zwore.pk" in wp_sites(secret.versions[-1])
+
+
+def test_without_a_secret_the_server_says_how_to_fix_it():
+    w, _ = make()
+    wp = WordPress(type("S", (), {"wp_sites": {}})())
+    from urllib.parse import parse_qs, urlparse
+    st = parse_qs(urlparse(wp.connect_link("zwore.pk", U, w.sealer, "https://c.run.app")["connect_link"]).query)["state"][0]
+    wp.http = lambda *a, **k: __import__("httpx").Response(200, json={})
+    status, res = wp.connect({"state": st, "site_url": "https://zwore.pk", "login": "ed", "password": "pw"}, w.sealer)
+    assert status == 500 and "bash seo.sh" in res["message"]
+    with pytest.raises(AdsError, match="wp_connect_site"):
+        wp.site("zwore.pk")
+
+
+@pytest.mark.asyncio
+async def test_connect_route_is_on_the_seo_server_only():
+    import httpx
+
+    from app.server import build_server
+    from tests.test_flow import make_settings
+    for connector, expected in (("seo", 400), ("ads", 404)):
+        app = build_server(make_settings(connector=connector)).streamable_http_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://t") as c:
+            r = await c.post("/wp/connect", json={"state": "x", "site_url": "https://a.com", "login": "u", "password": "p"})
+        assert r.status_code == expected
+        if connector == "seo":
+            assert "expired" in r.json()["message"]

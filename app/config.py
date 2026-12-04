@@ -60,6 +60,9 @@ class Settings:
     # Zyppia SEO: WordPress sites it may change, {host: (site address, user name, application password)}.
     # From WP_SITES, one site per line: "https://example.com username xxxx xxxx xxxx xxxx xxxx xxxx".
     wp_sites: dict[str, tuple[str, str, str]] = field(default_factory=dict)
+    # Secret Manager secret the SEO server reads and adds sites to ("projects/123/secrets/zyppia-wp-sites"), so the
+    # one-click WordPress connect works without the shell. Set by scripts/seo.sh.
+    wp_secret: str | None = None
 
     access_token_ttl: int = 3600
     refresh_token_ttl: int = 60 * 60 * 24 * 30
@@ -123,6 +126,7 @@ def load_settings() -> Settings:
         connector=_connector(os.environ.get("CONNECTOR")),
         pagespeed_api_key=os.environ.get("PAGESPEED_API_KEY") or None,
         wp_sites=wp_sites(os.environ.get("WP_SITES")),
+        wp_secret=os.environ.get("WP_SECRET") or None,
     )
 
 

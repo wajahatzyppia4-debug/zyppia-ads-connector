@@ -222,6 +222,7 @@ Click gains are estimates from typical click rates by position, and the tools sa
 
 | Tool | What it does |
 | --- | --- |
+| `wp_connect_site` | A one-click link: the person clicks Approve in WordPress and the plugin sends the connector its own Application Password (no passwords typed or pasted) |
 | `wp_list_sites`, `wp_get_page` | Connected sites; one page's SEO fields, SEO plugin, builder and (optionally) content |
 | `wp_update_seo` | SEO title, meta description, focus keyword, canonical, noindex (Yoast, Rank Math or the helper's own) |
 | `wp_set_schema` | JSON-LD schema for a page (FAQ, Article, LocalBusiness, ...) |

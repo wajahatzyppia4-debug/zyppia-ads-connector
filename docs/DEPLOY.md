@@ -372,43 +372,40 @@ after you say yes does Claude apply it, and each applied change can be undone fo
 the site before every edit). Content gaps, briefs, internal link suggestions and the AI readiness audit work on any
 site without this step.
 
-First update the SEO server to the new code: run `bash update.sh` in Cloud Shell (or `bash seo.sh`).
+**One time:** in Cloud Shell, update the code, then run the latest `seo.sh`, which lets the SEO server save
+connected sites itself:
 
-Then, for each WordPress site:
+```bash
+cd ~ && curl -fsSLO https://raw.githubusercontent.com/wajahatzyppia4-debug/zyppia-ads-connector/main/scripts/update.sh && bash update.sh
+curl -fsSLO https://raw.githubusercontent.com/wajahatzyppia4-debug/zyppia-ads-connector/main/scripts/seo.sh && bash seo.sh
+```
+
+Then, for each WordPress site (no shell, no passwords to copy):
 
 ### 8a. Install the Zyppia SEO Helper plugin
 
 1. Download <https://github.com/wajahatzyppia4-debug/zyppia-ads-connector/raw/main/wordpress/zyppia-seo-helper.zip>.
 2. In the site's WordPress admin: **Plugins**, **Add New Plugin**, **Upload Plugin**, choose the zip, **Install Now**,
-   **Activate**.
+   **Activate**. If an older version is installed, WordPress asks to **Replace current with uploaded**: say yes.
 
 It works with Yoast SEO, Rank Math, or no SEO plugin (then it prints the title, description and schema itself). It
 does nothing for visitors except print schema Claude set. Pages built with Elementor, Divi or Beaver Builder: SEO
 fields, schema and drafts work as usual; text edits and links come with a warning, because those builders keep the
 visible text outside the normal content, so change that text in the builder instead.
 
-### 8b. Make an Application Password
+### 8b. Connect it with one click
 
-1. Log in as an **Editor** or **Administrator** (making a separate user, e.g. "Zyppia SEO", with the Editor role is
-   tidiest: its name shows on every revision).
-2. **Users**, **Profile**, scroll to **Application Passwords**, name it `Zyppia SEO`, click **Add New Application
-   Password**, and copy the password (it shows only once).
+1. In Claude (Zyppia SEO), ask: "Connect zwore.pk". Claude gives you a link.
+2. Open it while logged in to that WordPress site as an **Editor** or **Administrator**. It opens **Tools, Zyppia
+   SEO** and shows the site and the connector's address.
+3. Click **Approve**. The plugin makes an Application Password called "Zyppia SEO" for your user and sends it only to
+   the connector. Changes are made as that user, so a separate Editor user (e.g. "Zyppia SEO") keeps revisions tidy.
 
-If there's no Application Passwords section, the site isn't on https or a security plugin turned them off (Wordfence:
-**Login Security**, **Settings**; iThemes/Solid Security: **Features**, **Login Security**; turn them back on).
+To disconnect, revoke the "Zyppia SEO" Application Password under **Users, Profile**. If Approve says Application
+Passwords are turned off, a security plugin disabled them (Wordfence: **Login Security**, **Settings**; Solid
+Security: **Features**, **Login Security**) or the site isn't on https.
 
-### 8c. Connect the site
-
-In Cloud Shell:
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/wajahatzyppia4-debug/zyppia-ads-connector/main/scripts/wp-site.sh
-bash wp-site.sh add https://dxbtravel.com
-```
-
-It asks for the username (or email) and the Application Password (nothing shows while you paste), checks the login and
-the plugin, stores them in Secret Manager and gives them to the SEO server. `bash wp-site.sh list` shows the connected
-sites; `bash wp-site.sh remove https://dxbtravel.com` disconnects one (delete its Application Password in WordPress too).
+`scripts/wp-site.sh` still adds a site from the shell if you ever need it.
 
 ### Try it
 

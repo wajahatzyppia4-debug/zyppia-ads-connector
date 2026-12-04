@@ -21,7 +21,13 @@ class WP_REST_Request {
 	function get_param($k) { return $this->p[$k] ?? null; }
 	function has_param($k) { return array_key_exists($k, $this->p); }
 }
-class WP_User { public $user_login = 'editor'; }
+class WP_User { public $ID = 3; public $user_login = 'editor'; public $user_email = 'ed@dxbtravel.com'; }
+class WP_Application_Passwords {
+	static $items = array(array('name' => 'Zyppia SEO', 'uuid' => 'old')); static $n = 0;
+	static function create_new_application_password($uid, $args) { self::$n++; $item = array('name' => $args['name'], 'uuid' => 'new' . self::$n); self::$items[] = $item; return array('abcdEFGHijklMNOPqrstUVWX', $item); }
+	static function delete_application_password($uid, $uuid) { self::$items = array_values(array_filter(self::$items, function ($i) use ($uuid) { return $i['uuid'] !== $uuid; })); return true; }
+	static function get_user_application_passwords($uid) { return self::$items; }
+}
 
 $META = array();
 $POSTS = array(
@@ -54,6 +60,15 @@ function untrailingslashit($s) { return rtrim($s, '/'); }
 function get_option($k) { return 0; }
 function get_bloginfo($k) { return '6.8'; }
 function wp_get_current_user() { return new WP_User(); }
+function plugin_basename($f) { return 'zyppia-seo-helper/zyppia-seo-helper.php'; }
+function wp_is_application_passwords_available_for_user($u) { return true; }
+function wp_parse_url($u, $c = -1) { return $c === -1 ? parse_url($u) : parse_url($u, $c); }
+function apply_filters($h, $v) { return $v; }
+function wp_json_encode($v) { return json_encode($v); }
+$SENT = array(); $REPLY = array('ok' => true, 'message' => 'Connected.');
+function wp_remote_post($url, $args) { global $SENT, $REPLY; $SENT[] = array('url' => $url, 'body' => json_decode($args['body'], true)); return array('body' => json_encode($REPLY), 'code' => $REPLY['ok'] ? 200 : 400); }
+function wp_remote_retrieve_body($r) { return $r['body']; }
+function wp_remote_retrieve_response_code($r) { return $r['code']; }
 function wp_update_post($arr, $err) { global $POSTS; $POSTS[$arr['ID']]->post_content = $arr['post_content']; return $arr['ID']; }
 
 require dirname(__DIR__, 2) . '/wordpress/zyppia-seo-helper/zyppia-seo-helper.php';
@@ -83,6 +98,16 @@ $res['restore'] = call('/restore', array('id' => 7, 'backup_key' => $res['conten
 $res['content_restored'] = get_post(7)->post_content;
 $res['restore_missing'] = call('/restore', array('id' => 7, 'backup_key' => 'nope'));
 $res['raw_meta'] = $META[7];
+$res['allowed'] = array_map('zyppia_seo_connector_ok', array(
+	'https://zyppia-seo-connector-1099251542590.us-central1.run.app', 'https://evil.example.com',
+	'http://zyppia-seo-connector-1.us-central1.run.app', 'https://zyppia-seo-connector-1.run.app.evil.com'));
+$res['connect'] = zyppia_seo_connect('https://zyppia-seo-connector-1.us-central1.run.app/', 'STATE');
+$res['sent'] = $SENT;
+$res['app_passwords_after_connect'] = array_column(WP_Application_Passwords::$items, 'uuid');
+$REPLY = array('ok' => false, 'message' => 'This connect link has expired.');
+$failed = zyppia_seo_connect('https://zyppia-seo-connector-1.us-central1.run.app', 'STATE');
+$res['connect_failed'] = $failed instanceof WP_Error ? $failed->message : $failed;
+$res['app_passwords_after_failure'] = array_column(WP_Application_Passwords::$items, 'uuid');
 $CAN = false;
 $res['no_rights'] = call('/seo', array('id' => 7, 'seo_title' => 'x'));
 echo json_encode($res);
