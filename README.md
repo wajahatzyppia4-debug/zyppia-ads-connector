@@ -185,6 +185,32 @@ sealed into the confirm token, like Tag Manager and Merchant Center.
 
 All of these only read, except `ga4_create_audience`, which previews like every other change. Nothing here needs new Google sign-in permissions or a paid data source.
 
+### Zyppia SEO connector (a separate connector, `CONNECTOR=seo`)
+
+Search Console, GA4 and on-page audits for client websites, ending in a ranked SEO to-do list. All read only.
+Setup: docs/DEPLOY.md, Phase 7.
+
+| Tool | What it does |
+| --- | --- |
+| `seo_action_plan` | The ranked SEO to-do list: pages to improve for searches they nearly rank for, titles to rewrite for low click rates, decaying pages to refresh, rising pages to strengthen, cannibalisation and technical fixes, each with the numbers, how, effort and a priority score. Add the GA4 property to weight pages that convert |
+| `seo_list_sites` | Every Search Console site, matched with its GA4 property by web stream address |
+| `gsc_search_queries`, `gsc_inspect_url`, `gsc_sitemaps`, `gsc_list_sites` | Shared with the Ads connector |
+| `gsc_trends` | Searches or pages gaining impressions, new, losing clicks, lost: vs the previous period or the same period last year |
+| `gsc_striking_distance` | Searches at positions 4-20 with real impressions, with estimated extra clicks from reaching the top 3 |
+| `gsc_cannibalisation` | Searches where the site's own pages compete, and the page to keep as the main one |
+| `gsc_index_audit` | Index coverage for a sample of pages via URL inspection (the Pages report isn't in Google's API): not indexed and why, canonical conflicts, robots blocks, stale crawls, sitemap pages with no impressions |
+| `ga4_seo_report` | Organic Search share, landing pages with engagement, key events and revenue, converting and declining pages |
+| `ga4_ai_referrals` | Visits from ChatGPT, Perplexity, Gemini, Copilot, Claude and others, by assistant, month and landing page |
+| `ga4_page_value` | Search Console + GA4 per page, and the money pages where a better ranking brings the most conversions |
+| `ga4_report`, `ga4_list_properties` | Shared with the Ads connector |
+| `site_crawl` | Crawls any site (WordPress or any CMS, respects robots.txt) and lists on-page issues by severity, plus which search and AI crawlers robots.txt allows and whether llms.txt exists |
+| `page_audit` | One page against its target search: 0-100 score and fixes, plus the searches it already shows for but doesn't cover |
+| `cwv_report` | Core Web Vitals (real-user LCP, INP, CLS) and the biggest speed fixes, from PageSpeed Insights |
+
+Click gains are estimates from typical click rates by position, and the tools say so. Later phases (planned): WordPress
+fixes with preview, apply and undo; content gaps and briefs; backlink opportunities; AI answer visibility checks and
+Google update tracking.
+
 ## How it works
 
 - **Sign-in:** Claude connects using OAuth. The server sends you to "Sign in with Google", which asks for

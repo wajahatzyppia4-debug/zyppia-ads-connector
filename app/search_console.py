@@ -61,6 +61,7 @@ def opportunities(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 class SearchConsole:
     def __init__(self, apis: GoogleApis):
         self.apis = apis
+        self.seo = False  # True on the Zyppia SEO connector: tips talk about pages, not Google Ads keywords
 
     def sites(self, grt: str) -> list[dict[str, Any]]:
         resp = self.apis.call(grt, "gsc", "GET", "webmasters/v3/sites")
@@ -134,6 +135,9 @@ class SearchConsole:
         if dims == ["query"]:
             out["opportunities"] = opportunities(rows)
             out["tip"] = ("These are real Google searches. Ones with many impressions but few clicks (opportunities) "
+                          "need a better title and description, or a page section that answers them; "
+                          "gsc_striking_distance and page_audit go further." if self.seo else
+                          "These are real Google searches. Ones with many impressions but few clicks (opportunities) "
                           "are good Google Ads keywords; add them with add_keywords after showing the person.")
         if not rows:
             out["note"] = "No data for this period. New or small sites may have none yet."

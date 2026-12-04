@@ -86,6 +86,13 @@ if gcloud run services describe "$GMB_SERVICE" --region "$REGION" >/dev/null 2>&
   gcloud run services update "$GMB_SERVICE" --region "$REGION" --image "$IMG" --quiet >/dev/null \
     || echo "Note: the GMB connector didn't update (Google Ads is fine). Run 'bash gmb.sh' to retry."
 fi
+SEO_SERVICE="${SEO_SERVICE:-zyppia-seo-connector}"
+if gcloud run services describe "$SEO_SERVICE" --region "$REGION" >/dev/null 2>&1; then
+  echo "Also updating the separate SEO connector to the same build ..."
+  IMG="$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(spec.template.spec.containers[0].image)')"
+  gcloud run services update "$SEO_SERVICE" --region "$REGION" --image "$IMG" --quiet >/dev/null \
+    || echo "Note: the SEO connector didn't update (Google Ads is fine). Run 'bash seo.sh' to retry."
+fi
 
 say "3/3 Checking the server answers ..."
 URL="$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')"

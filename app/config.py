@@ -52,8 +52,11 @@ class Settings:
 
     # Google Maps Platform API key for the free local rank tracker (Places API (New) only). Optional.
     places_api_key: str | None = None
-    # Which connector this server is: "ads" (Zyppia Google Ads) or "gmb" (Zyppia GMB: Business Profile + rank tracking).
+    # Which connector this server is: "ads" (Zyppia Google Ads), "gmb" (Zyppia GMB: Business Profile + rank
+    # tracking) or "seo" (Zyppia SEO: Search Console, GA4 and on-page audits).
     connector: str = "ads"
+    # Optional Google API key for PageSpeed Insights (Core Web Vitals). Without one Google's shared quota is used.
+    pagespeed_api_key: str | None = None
 
     access_token_ttl: int = 3600
     refresh_token_ttl: int = 60 * 60 * 24 * 30
@@ -115,11 +118,12 @@ def load_settings() -> Settings:
         spend_limits=_limits(os.environ.get("SPEND_LIMITS")),
         places_api_key=os.environ.get("PLACES_API_KEY") or None,
         connector=_connector(os.environ.get("CONNECTOR")),
+        pagespeed_api_key=os.environ.get("PAGESPEED_API_KEY") or None,
     )
 
 
 def _connector(value: str | None) -> str:
     v = (value or "ads").strip().lower()
-    if v not in ("ads", "gmb"):
-        raise RuntimeError(f"CONNECTOR must be 'ads' or 'gmb', not {value!r}")
+    if v not in ("ads", "gmb", "seo"):
+        raise RuntimeError(f"CONNECTOR must be 'ads', 'gmb' or 'seo', not {value!r}")
     return v

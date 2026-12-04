@@ -80,8 +80,8 @@ def explain(api: str, status: int, msg: str) -> str:
     _, product, api_name, service = APIS[api]
     low = msg.lower()
     if status in (401, 403) and ("scope" in low or "insufficient" in low):
-        return (f"Your sign-in doesn't include {product} yet. In Claude, go to Settings > Connectors > Zyppia Google "
-                f"Ads, click Disconnect, then Connect again and tick every box (including {product}).")
+        return (f"Your sign-in doesn't include {product} yet. In Claude, go to Settings > Connectors > this Zyppia "
+                f"connector, click Disconnect, then Connect again and tick every box (including {product}).")
     if status == 403 and ("has not been used" in low or "is disabled" in low or "not been enabled" in low
                           or "service_disabled" in low):
         return (f"The {api_name} is turned off in the Google Cloud project. Turn it on at "
