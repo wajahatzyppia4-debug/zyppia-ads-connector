@@ -50,6 +50,7 @@ from .ranktrack import register_rank_tools
 from .search_console import register_search_console_tools
 from .seo import register_seo_tools
 from .seo_content import register_content_tools
+from .seo_keywords import register_keyword_tools
 from .seo_links import register_link_tools
 from .wordpress import register_wordpress_tools
 from .sitetags import register_site_tag_tools
@@ -170,6 +171,9 @@ On-page, any CMS: site_crawl (crawl like Google and list issues by severity, plu
 AI crawlers), page_audit (one page against its target search, with searches it shows for but doesn't cover),
 cwv_report (Core Web Vitals from PageSpeed Insights), ai_readiness_audit (how ready the site is to be found and
 quoted by ChatGPT search, AI Overviews, Perplexity and Copilot).
+Keyword gaps: keyword_gaps finds searches a page already shows for whose exact words aren't on it (or not in its
+title/headings) and where to add each, word for word; often the quickest win. seo_playbook lists the techniques to
+follow, in order of work; use them when advising.
 Content: content_gaps (searches the site shows for but no page answers well), content_brief (outline, questions and
 terms for one topic, then write the draft), internal_link_suggestions (sentences to turn into internal links).
 
@@ -573,6 +577,7 @@ def _register_seo_tools(mcp: FastMCP, settings: Settings, ads: AdsGateway, provi
         mcp.add_tool(t.fn, name=t.name, description=t.description, annotations=t.annotations)
     seo = register_seo_tools(mcp, w, settings, sc, ga)
     register_content_tools(mcp, w, seo)
+    register_keyword_tools(mcp, w, seo)
     register_wordpress_tools(mcp, w, settings)
     register_link_tools(mcp, w, settings)
 

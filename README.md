@@ -209,6 +209,13 @@ and WordPress fixes with preview, apply and undo. Setup: docs/DEPLOY.md, Phases 
 
 Click gains are estimates from typical click rates by position, and the tools say so.
 
+**Keyword gaps and playbook (any CMS, read only)**
+
+| Tool | What it does |
+| --- | --- |
+| `keyword_gaps` | Searches a page already shows for (Search Console) whose exact words aren't on the page, or only in the copy and not the title/headings: where the phrase is now and where to add it word for word. One page, or the pages with the most to gain |
+| `seo_playbook` | The techniques the connector follows (exact-phrase gaps, striking distance, low-CTR titles, cannibalisation, internal links, decay, category pages, AI answers, links, what never to do) |
+
 **Content and AI readiness (any CMS, read only)**
 
 | Tool | What it does |
