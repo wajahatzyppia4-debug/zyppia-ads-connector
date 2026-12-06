@@ -243,6 +243,7 @@ def parse(html: str, url: str) -> dict[str, Any]:
         "external_links": external,
         "images": len(p.images),
         "images_missing_alt": sum(1 for _, alt in p.images if alt is None or not alt.strip()),
+        "image_alts": [alt.strip() for _, alt in p.images if alt and alt.strip()][:200],
         "schema": p.schema_types(),
         "published": bool(p.meta.get("article:published_time") or any('"datePublished"' in b for b in p.jsonld)),
         "modified": bool(p.meta.get("article:modified_time") or any('"dateModified"' in b for b in p.jsonld)),
