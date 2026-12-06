@@ -242,7 +242,7 @@ PLAYBOOK: dict[str, dict[str, Any]] = {
         "do": ["Open each section with a 1-2 sentence direct answer.", "Use question headings with short answers.",
                "Show who wrote it and when; add schema (FAQ, Product, Organization with sameAs).",
                "Allow OAI-SearchBot, PerplexityBot and Googlebot in robots.txt."],
-        "tool": "ai_readiness_audit",
+        "tool": "ai_readiness_audit, then ai_visibility_check to see who AI engines cite",
     },
     "links": {
         "when": "Pages need authority to move from page 2 to page 1.",

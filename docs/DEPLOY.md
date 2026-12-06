@@ -458,6 +458,42 @@ still work, and `broken_link_opportunities` works on page addresses you give it.
 - "Draft an outreach email for the best 3 prospects."
 - "Did these pages link to us yet? ..."
 
+## Phase 10: AI answers, Google updates and forecast
+
+`algo_updates` and `seo_forecast` need nothing new: they read Search Console and Google's public Search Status
+Dashboard. `ai_visibility_check` asks AI engines that search the web, so it needs at least one key. Gemini is the one
+to start with: it answers with Google Search, like AI Overviews and AI Mode.
+
+### 10a. Gemini API key (start here)
+
+1. Open <https://aistudio.google.com/apikey> signed in with your Google account, click **Create API key**, and
+   choose the Zyppia Ads Connector project.
+2. In Cloud Shell, run this and paste the key when asked:
+
+```bash
+read -rsp "Gemini API key: " K; echo; printf '%s' "$K" | gcloud secrets create zyppia-gemini-api-key --data-file=-; unset K
+cd ~ && curl -fsSLO https://raw.githubusercontent.com/wajahatzyppia4-debug/zyppia-ads-connector/main/scripts/seo.sh && bash seo.sh
+```
+
+Google gives a free monthly allowance of answers grounded in Google Search, then charges per 1,000 (about $14 at the
+time of writing; check <https://ai.google.dev/gemini-api/docs/pricing>). One check of 6 prompts uses 6. If Google says
+grounding needs billing, turn billing on for the project in AI Studio; the free allowance still applies.
+
+### 10b. ChatGPT and Perplexity (optional, paid)
+
+Same steps with `zyppia-openai-api-key` (from <https://platform.openai.com/api-keys>) or
+`zyppia-perplexity-api-key` (from Perplexity's API settings), then `bash seo.sh`. Each check costs a few cents.
+The models can be changed with the `OPENAI_MODEL`, `PERPLEXITY_MODEL` and `GEMINI_MODEL` settings.
+
+The Brave key from Phase 9 also adds `web_search`: whether the site is in the top 20 of the web index that Claude
+and other AI tools search.
+
+### Try it
+
+- "Is zwore.pk cited in AI answers for its top searches? Who is cited instead?"
+- "Which Google updates hit zwore.pk, and which pages lost?"
+- "Forecast zwore.pk's organic clicks for the next 12 months."
+
 ## Updates
 
 Every time a pull request is merged into `main`, Cloud Run rebuilds and updates the Google Ads server automatically.
