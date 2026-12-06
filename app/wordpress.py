@@ -66,6 +66,24 @@ def _host(value: str) -> str:
     return (urlparse(v).hostname or "").lower().removeprefix("www.")
 
 
+TERM_KINDS = {"product_cat": "WooCommerce category", "product_tag": "WooCommerce tag", "category": "category",
+              "post_tag": "tag"}
+
+
+def _where(page: dict[str, Any]) -> str:
+    if page.get("kind") == "term":
+        kind = TERM_KINDS.get(str(page.get("type")), f"'{page.get('type')}' term")
+        return f"{kind} page: {page.get('link')} (id {page.get('id')})"
+    return f"page: {page.get('link')} (id {page.get('id')})"
+
+
+def _field_label(page: dict[str, Any]) -> str:
+    f = page.get("content_field") or "content"
+    if page.get("kind") != "term":
+        return "content"
+    return "description" if f == "description" else f"'{f}' text"
+
+
 def _md5(text: str) -> str:
     return hashlib.md5(text.encode("utf-8")).hexdigest()  # noqa: S324 - a change check, not security
 
@@ -242,14 +260,22 @@ class WordPress:
         except AdsError as e:
             return {"site": base, "ok": False, "problem": str(e)}
 
-    def page(self, host: str, url: str | None = None, post_id: int | None = None,
-             content: bool = False) -> dict[str, Any]:
+    def page(self, host: str, url: str | None = None, post_id: int | str | None = None,
+             content: bool = False, field: str | None = None) -> dict[str, Any]:
+        """A post, page or taxonomy term (WooCommerce category, category, tag). Terms have ids "term:<tax>:<id>"."""
         params: dict[str, Any] = {"content": 1} if content else {}
         if post_id:
             params["id"] = post_id
         else:
             params["url"] = url
-        return self.call(host, "GET", f"{HELPER}/resolve", params=params)
+        if field:
+            params["field"] = field
+        page = self.call(host, "GET", f"{HELPER}/resolve", params=params)
+        if field and page.get("content_field") and page["content_field"] != field:
+            fields = page.get("content_fields") or []
+            raise AdsError(f"'{page.get('title')}' has no editable text field '{field}'. Fields: {', '.join(fields)}."
+                           if fields else f"'{page.get('title')}' has no editable text field '{field}'.")
+        return page
 
     # ------------------------------------------------------------- running a sealed change
 
@@ -279,16 +305,17 @@ class WordPress:
         if kind == "seo":
             r = self.call(host, "POST", f"{HELPER}/seo", body=b)
             prev = {k: v for k, v in (r.get("previous") or {}).items()}
-            return r, {**base, "k": "seo", "d": f"put back the earlier SEO fields on post {r['id']}",
+            return r, {**base, "k": "seo", "d": f"put back the earlier SEO fields on {r['id']}",
                        "b": {"id": r["id"], **prev}}
         if kind == "edit":
-            page = self.page(host, post_id=int(b["id"]), content=True)
+            page = self.page(host, post_id=b["id"], content=True, field=b.get("field"))
             text = page.get("content") or ""
             if _md5(text) != b["expect_md5"]:
                 raise AdsError("The page was edited since the preview, so nothing was changed. Preview it again.")
             new = apply_edits(text, b.get("edits") or [], b.get("prepend"), b.get("append"))
             r = self.call(host, "POST", f"{HELPER}/content",
-                          body={"id": page["id"], "content": new, "expect_md5": b["expect_md5"]})
+                          body={"id": page["id"], "content": new, "expect_md5": b["expect_md5"],
+                                **({"field": b["field"]} if b.get("field") else {})})
             return r, {**base, "k": "restore", "d": f"put back the content of '{page['title']}' as it was",
                        "b": {"id": page["id"], "backup_key": r["backup_key"]}}
         if kind == "restore":
@@ -304,6 +331,7 @@ class WordPress:
         raise AdsError(f"Internal: unknown WordPress step '{kind}'.")
 
     # ------------------------------------------------------------- building changes
+    # (posts, pages, products and taxonomy terms such as WooCommerce product categories all work the same way)
 
     def _change(self, host: str, title: str) -> Change:
         return Change(None, title, where=f"WordPress: {self.sites[host][0]}")
@@ -342,7 +370,7 @@ class WordPress:
             ch.warnings.append("The canonical points to another page, so Google will rank that page instead of this one.")
         if page.get("seo_engine") == "none":
             ch.warnings.append("No SEO plugin is active, so the Zyppia SEO Helper prints these fields itself.")
-        ch.lines.insert(0, f"page: {page['link']} (id {page['id']}, stored in {page.get('seo_engine')})")
+        ch.lines.insert(0, f"{_where(page)[:-1]}, stored in {page.get('seo_engine')})")
         ch.gtm.append({"a": "wp", "h": host, "k": "seo", "d": f"set {', '.join(LABELS[k] for k in fields)} on "
                                                               f"'{page['title']}'", "b": {"id": page["id"], **fields}})
         return ch
@@ -374,25 +402,25 @@ class WordPress:
         else:
             text = ""
             ch.lines.append("remove the JSON-LD this connector added")
-        ch.lines.insert(0, f"page: {page['link']} (id {page['id']})")
+        ch.lines.insert(0, _where(page))
         ch.gtm.append({"a": "wp", "h": host, "k": "seo", "d": f"{'set' if text else 'remove'} schema on '{page['title']}'",
                        "b": {"id": page["id"], "schema": text}})
         return ch
 
     def edit_change(self, url: str, edits: list[dict[str, str]], prepend: str | None, append: str | None,
-                    title: str | None = None, lines: list[str] | None = None) -> Change:
+                    title: str | None = None, lines: list[str] | None = None, field: str | None = None) -> Change:
         host = self.site(url)
         if not edits and not prepend and not append:
             raise AdsError("Give edits (find and replace), or html to add at the start or end.")
         if len(edits) > 30:
             raise AdsError("At most 30 edits at once.")
-        page = self.page(host, url, content=True)
+        page = self.page(host, url, content=True, field=field)
         text = page.get("content") or ""
         new = apply_edits(text, edits, prepend, append)  # checks every find occurs exactly once
         if len(new) > MAX_CONTENT:
             raise AdsError("The page would be too long.")
-        ch = self._change(host, title or f"Edit the content of '{page['title']}'")
-        ch.lines.append(f"page: {page['link']} (id {page['id']})")
+        ch = self._change(host, title or f"Edit the {_field_label(page)} of '{page['title']}'")
+        ch.lines.append(_where(page))
         if lines:
             ch.lines += lines
         else:
@@ -410,16 +438,18 @@ class WordPress:
         if page.get("block_editor") and (prepend or append) and "<!-- wp:" not in (prepend or "") + (append or ""):
             ch.warnings.append("The page uses the block editor; added HTML shows as a Classic block until edited.")
         ch.warnings.append("The current content is backed up on the site, and undo_change puts it back.")
-        ch.gtm.append({"a": "wp", "h": host, "k": "edit", "d": f"edit the content of '{page['title']}'",
-                       "b": {"id": page["id"], "expect_md5": _md5(text), "edits": edits, "prepend": prepend,
-                             "append": append}})
+        body = {"id": page["id"], "expect_md5": _md5(text), "edits": edits, "prepend": prepend, "append": append}
+        if page.get("kind") == "term":
+            body["field"] = page.get("content_field") or "description"
+        ch.gtm.append({"a": "wp", "h": host, "k": "edit", "d": f"edit the {_field_label(page)} of '{page['title']}'",
+                       "b": body})
         return ch
 
-    def links_change(self, url: str, links: list[dict[str, str]]) -> Change:
+    def links_change(self, url: str, links: list[dict[str, str]], field: str | None = None) -> Change:
         host = self.site(url)
         if not links or len(links) > 20:
             raise AdsError("Give 1 to 20 links.")
-        page = self.page(host, url, content=True)
+        page = self.page(host, url, content=True, field=field)
         text = work = page.get("content") or ""
         edits, lines, skipped = [], [], []
         for ln in links:
@@ -451,7 +481,7 @@ class WordPress:
         if not edits:
             raise AdsError("None of the links could be placed: " + "; ".join(skipped))
         ch = self.edit_change(url, edits, None, None, title=f"Add {len(edits)} internal link(s) to '{page['title']}'",
-                              lines=lines)
+                              lines=lines, field=page.get("content_field") if page.get("kind") == "term" else None)
         if skipped:
             ch.warnings.append("Skipped: " + "; ".join(skipped))
         return ch
@@ -593,10 +623,15 @@ def register_wordpress_tools(mcp: FastMCP, w: Writer, settings: Settings) -> Wor
     async def wp_get_page(
         url: Url,
         include_content: Annotated[bool, Field(description="Include the raw content (HTML/blocks), e.g. to copy exact text for wp_edit_content.")] = False,
+        field: Annotated[str | None, Field(description=(
+            "Category and tag pages only: which text to edit. Default 'description' (the text shown on the category "
+            "page); wp_get_page lists others in content_fields, e.g. a theme's text below the products."))] = None,
     ) -> dict[str, Any]:
-        """A WordPress post or page by its address: ID, status, SEO title, meta description, focus keyword,
-        canonical, noindex, schema, whether a page builder is used, and optionally its raw content."""
-        return await w.run("wp_get_page", None, lambda user, grt: wp.page(wp.site(url), url, content=include_content))
+        """A WordPress post, page, product, or category/tag page (WooCommerce product categories too) by its address:
+        ID, status, SEO title, meta description, focus keyword, canonical, noindex, schema, whether a page builder is
+        used, and optionally its raw content (for a category: its description; content_fields lists other texts)."""
+        return await w.run("wp_get_page", None, lambda user, grt: wp.page(wp.site(url), url, content=include_content,
+                                                                         field=field))
 
     @mcp.tool(annotations=PREVIEW)
     async def wp_update_seo(
@@ -608,7 +643,7 @@ def register_wordpress_tools(mcp: FastMCP, w: Writer, settings: Settings) -> Wor
         noindex: Annotated[bool | None, Field(description="true hides the page from Google (needs extra confirmation).")] = None,
     ) -> dict[str, Any]:
         """Preview changing a WordPress page's SEO title, meta description, focus keyword, canonical or noindex
-        (in Yoast SEO or Rank Math, whichever the site uses). Shows old -> new; apply_change makes it."""
+        (in Yoast SEO or Rank Math, whichever the site uses). Category and tag pages work too. Shows old -> new; apply_change makes it."""
         fields = dict(seo_title=seo_title, meta_description=meta_description, focus_keyword=focus_keyword,
                       canonical=canonical, noindex=noindex)
         return await prepared("wp_update_seo", lambda: wp.seo_change(url, fields))
@@ -620,10 +655,16 @@ def register_wordpress_tools(mcp: FastMCP, w: Writer, settings: Settings) -> Wor
             "[{find: exact text from the page's raw content (must occur once), replace: new text/HTML}]."))] = None,
         prepend_html: Annotated[str | None, Field(description="HTML to add at the start, e.g. a direct-answer paragraph.")] = None,
         append_html: Annotated[str | None, Field(description="HTML to add at the end, e.g. an FAQ section.")] = None,
+        field: Annotated[str | None, Field(description=(
+            "Category and tag pages only: which text to edit. Default 'description' (the text shown on the category "
+            "page); wp_get_page lists others in content_fields, e.g. a theme's text below the products."))] = None,
     ) -> dict[str, Any]:
         """Preview editing a WordPress page's content: exact find-and-replace edits, and/or HTML added at the start or
-        end (new sections, FAQs, answer-first intros). The current content is backed up, and undo puts it back."""
-        return await prepared("wp_edit_content", lambda: wp.edit_change(url, edits or [], prepend_html, append_html))
+        end (new sections, FAQs, answer-first intros). Works on posts, pages, products and on category and tag pages
+        (WooCommerce product categories too), where it edits the category description. The current text is backed up,
+        and undo puts it back."""
+        return await prepared("wp_edit_content", lambda: wp.edit_change(url, edits or [], prepend_html, append_html,
+                                                                       field=field))
 
     @mcp.tool(annotations=PREVIEW)
     async def wp_add_internal_links(
@@ -631,10 +672,13 @@ def register_wordpress_tools(mcp: FastMCP, w: Writer, settings: Settings) -> Wor
         links: Annotated[list[dict[str, str]], Field(description=(
             "[{anchor_text: words already in the page, target_url: page on the same site}]. Each anchor's first "
             "plain-text use (not in headings or existing links) becomes the link."))],
+        field: Annotated[str | None, Field(description=(
+            "Category and tag pages only: which text to edit. Default 'description' (the text shown on the category "
+            "page); wp_get_page lists others in content_fields, e.g. a theme's text below the products."))] = None,
     ) -> dict[str, Any]:
         """Preview adding internal links inside a page's existing text (internal_link_suggestions finds good ones).
         Shows each sentence; apply_change makes it, undo puts the old content back."""
-        return await prepared("wp_add_internal_links", lambda: wp.links_change(url, links))
+        return await prepared("wp_add_internal_links", lambda: wp.links_change(url, links, field))
 
     @mcp.tool(annotations=PREVIEW)
     async def wp_set_schema(
@@ -643,7 +687,8 @@ def register_wordpress_tools(mcp: FastMCP, w: Writer, settings: Settings) -> Wor
             "JSON-LD object(s) with @type, e.g. FAQPage, Service, LocalBusiness, Article, Product. Empty removes "
             "what this connector added."))] = None,
     ) -> dict[str, Any]:
-        """Preview adding (or removing) JSON-LD structured data on a WordPress page, printed by the Zyppia SEO Helper."""
+        """Preview adding (or removing) JSON-LD structured data on a WordPress page or category page, printed by the
+        Zyppia SEO Helper."""
         return await prepared("wp_set_schema", lambda: wp.schema_change(url, schema))
 
     @mcp.tool(annotations=PREVIEW)

@@ -182,9 +182,9 @@ class KeywordGaps:
                 "add_it_to says: title and H1 for the main one, an H2 or FAQ for the next few, a natural sentence "
                 "for the rest. Group near-duplicates (singular/plural, city names) into one heading or sentence. "
                 "Never stuff: the page must still read well. Then re-check positions in 2-4 weeks."),
-            "apply": ("On connected WordPress posts and pages: wp_update_seo (title, description, focus keyword) and "
-                      "wp_edit_content (headings and copy), each previewed first. WooCommerce category and tag pages "
-                      "can't be edited by the connector yet: edit their description in WordPress."),
+            "apply": ("On connected WordPress posts, pages, products and category/tag pages (WooCommerce product "
+                      "categories too): wp_update_seo (title, description, focus keyword) and wp_edit_content (headings "
+                      "and copy; on a category page it edits the category description), each previewed first."),
             "note": "Brand searches are left out. Extra clicks are estimates from typical click rates by position.",
         }
 
@@ -233,7 +233,8 @@ PLAYBOOK: dict[str, dict[str, Any]] = {
         "when": "E-commerce category pages (shop, bags, shoes).",
         "do": ["Write a short intro above the products using the main search, and a longer FAQ-style section below.",
                "Use the category's searches in product names and image alt text where true.",
-               "Link to sub-categories and buying guides."],
+               "Link to sub-categories and buying guides.",
+               "On WordPress, wp_edit_content edits the category description and wp_update_seo its title and meta."],
         "tool": "keyword_gaps",
     },
     "ai_answers": {

@@ -39,7 +39,7 @@ def test_page_gaps_rank_and_advise():
     assert top["add_it_to"][0].startswith("Title: lead with 'canvas tote bag pakistan'")
     assert any(t.startswith("FAQ:") for t in gaps["what is a tote bag"]["add_it_to"])
     assert gaps["what is a tote bag"]["on_page"] == "exact" and "headings" in gaps["what is a tote bag"]["found_in"]
-    assert "WooCommerce category" in out["apply"]
+    assert "WooCommerce product categories" in out["apply"] and "category description" in out["apply"]
 
 
 def test_site_wide_picks_pages_with_most_to_gain():
