@@ -393,6 +393,11 @@ does nothing for visitors except print schema Claude set. Pages built with Eleme
 fields, schema and drafts work as usual; text edits and links come with a warning, because those builders keep the
 visible text outside the normal content, so change that text in the builder instead.
 
+Category and tag pages (including WooCommerce product categories such as /bags/tote/) need plugin 1.2.0 or later:
+Claude can change their SEO title, meta description and schema, and edit the category description (or a theme's
+extra text field, such as text below the products). To update the plugin, upload the new zip the same way and choose
+**Replace current with uploaded**; the site stays connected.
+
 ### 8b. Connect it with one click
 
 1. In Claude (Zyppia SEO), ask: "Connect zwore.pk". Claude gives you a link.

@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: Zyppia SEO Helper
- * Description: Lets the Zyppia SEO connector read and change SEO titles, descriptions, focus keywords, canonicals, noindex and schema (Yoast SEO, Rank Math or none), and back up a page's content before it edits it, so every change can be undone.
- * Version: 1.1.0
+ * Description: Lets the Zyppia SEO connector read and change SEO titles, descriptions (of posts, pages, products, and categories and tags), focus keywords, canonicals, noindex and schema (Yoast SEO, Rank Math or none), and back up a page's content before it edits it, so every change can be undone.
+ * Version: 1.2.0
  * Requires at least: 5.6
  * Requires PHP: 7.4
  * Author: Zyppia
@@ -18,7 +18,7 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
-const ZYPPIA_SEO_VERSION = '1.1.0';
+const ZYPPIA_SEO_VERSION = '1.2.0';
 const ZYPPIA_SEO_SCHEMA_KEY = '_zyppia_schema';
 const ZYPPIA_SEO_BACKUPS_KEY = '_zyppia_backups';
 const ZYPPIA_SEO_MAX_BACKUPS = 10;
@@ -63,35 +63,105 @@ function zyppia_seo_keys($engine) {
 	);
 }
 
-function zyppia_seo_read($post_id) {
+// ------------------------------------------------------------------ targets: posts and pages, or taxonomy terms
+
+/**
+ * A target is a post (numeric id) or a term ("term:<taxonomy>:<id>", e.g. a WooCommerce product category).
+ * Returns array('kind' => 'post'|'term', 'ref' => ..., 'id' => int, 'tax' => ..., 'obj' => WP_Post|WP_Term) or null.
+ */
+function zyppia_seo_target($ref) {
+	if (is_array($ref)) {
+		return $ref;
+	}
+	if (is_string($ref) && strpos($ref, 'term:') === 0) {
+		$parts = explode(':', $ref, 3);
+		if (count($parts) !== 3) {
+			return null;
+		}
+		$term = get_term((int) $parts[2], $parts[1]);
+		if (!$term || is_wp_error($term)) {
+			return null;
+		}
+		return array('kind' => 'term', 'ref' => 'term:' . $term->taxonomy . ':' . $term->term_id, 'id' => (int) $term->term_id,
+			'tax' => $term->taxonomy, 'obj' => $term);
+	}
+	$post = get_post((int) $ref);
+	return $post ? array('kind' => 'post', 'ref' => $post->ID, 'id' => $post->ID, 'tax' => null, 'obj' => $post) : null;
+}
+
+function zyppia_meta_get($t, $key) {
+	return $t['kind'] === 'term' ? get_term_meta($t['id'], $key, true) : get_post_meta($t['id'], $key, true);
+}
+
+function zyppia_meta_set($t, $key, $value) {
+	return $t['kind'] === 'term' ? update_term_meta($t['id'], $key, $value) : update_post_meta($t['id'], $key, $value);
+}
+
+function zyppia_meta_del($t, $key) {
+	return $t['kind'] === 'term' ? delete_term_meta($t['id'], $key) : delete_post_meta($t['id'], $key);
+}
+
+/** Yoast keeps term SEO fields in one option, not in term meta. */
+const ZYPPIA_YOAST_TERM_KEYS = array('seo_title' => 'wpseo_title', 'meta_description' => 'wpseo_desc',
+	'focus_keyword' => 'wpseo_focuskw', 'canonical' => 'wpseo_canonical', 'noindex' => 'wpseo_noindex');
+
+function zyppia_seo_read($ref) {
+	$t = zyppia_seo_target($ref);
 	$engine = zyppia_seo_engine();
 	$out = array();
-	foreach (zyppia_seo_keys($engine) as $field => $key) {
-		$value = get_post_meta($post_id, $key, true);
-		if ($field === 'noindex') {
-			if ($engine === 'yoast') {
-				$value = ((string) $value === '1');
-			} elseif ($engine === 'rankmath') {
-				$value = is_array($value) && in_array('noindex', $value, true);
-			} else {
-				$value = ((string) $value === '1');
-			}
+	if ($t && $t['kind'] === 'term' && $engine === 'yoast') {
+		$all = get_option('wpseo_taxonomy_meta');
+		$row = is_array($all) && isset($all[$t['tax']][$t['id']]) ? $all[$t['tax']][$t['id']] : array();
+		foreach (ZYPPIA_YOAST_TERM_KEYS as $field => $key) {
+			$value = isset($row[$key]) ? $row[$key] : '';
+			$out[$field] = $field === 'noindex' ? ($value === 'noindex') : $value;
 		}
-		$out[$field] = $value;
+	} else {
+		foreach (zyppia_seo_keys($engine) as $field => $key) {
+			$value = $t ? zyppia_meta_get($t, $key) : '';
+			if ($field === 'noindex') {
+				$value = $engine === 'rankmath' ? (is_array($value) && in_array('noindex', $value, true)) : ((string) $value === '1');
+			}
+			$out[$field] = $value;
+		}
 	}
-	$out['schema'] = get_post_meta($post_id, ZYPPIA_SEO_SCHEMA_KEY, true);
+	$out['schema'] = $t ? zyppia_meta_get($t, ZYPPIA_SEO_SCHEMA_KEY) : '';
 	return $out;
 }
 
-function zyppia_seo_write($post_id, $fields) {
+function zyppia_seo_write($ref, $fields) {
+	$t = zyppia_seo_target($ref);
+	if (!$t) {
+		return;
+	}
 	$engine = zyppia_seo_engine();
 	$keys = zyppia_seo_keys($engine);
+	$yoast_term = $t['kind'] === 'term' && $engine === 'yoast';
+	$all = $yoast_term ? get_option('wpseo_taxonomy_meta') : null;
+	$all = is_array($all) ? $all : array();
 	foreach ($fields as $field => $value) {
 		if ($field === 'schema') {
 			if ($value === '' || $value === null) {
-				delete_post_meta($post_id, ZYPPIA_SEO_SCHEMA_KEY);
+				zyppia_meta_del($t, ZYPPIA_SEO_SCHEMA_KEY);
 			} else {
-				update_post_meta($post_id, ZYPPIA_SEO_SCHEMA_KEY, wp_slash((string) $value));
+				zyppia_meta_set($t, ZYPPIA_SEO_SCHEMA_KEY, wp_slash((string) $value));
+			}
+			continue;
+		}
+		if ($yoast_term) {
+			if (!isset(ZYPPIA_YOAST_TERM_KEYS[$field])) {
+				continue;
+			}
+			$key = ZYPPIA_YOAST_TERM_KEYS[$field];
+			if ($field === 'noindex') {
+				$value = $value ? 'noindex' : '';
+			} elseif ($value !== '' && $value !== null) {
+				$value = sanitize_text_field((string) $value);
+			}
+			if ($value === '' || $value === null) {
+				unset($all[$t['tax']][$t['id']][$key]);
+			} else {
+				$all[$t['tax']][$t['id']][$key] = $value;
 			}
 			continue;
 		}
@@ -102,55 +172,125 @@ function zyppia_seo_write($post_id, $fields) {
 		if ($field === 'noindex') {
 			$on = (bool) $value;
 			if ($engine === 'rankmath') {
-				$robots = get_post_meta($post_id, $key, true);
+				$robots = zyppia_meta_get($t, $key);
 				$robots = is_array($robots) ? array_values(array_diff($robots, array('noindex', 'index'))) : array();
 				$robots[] = $on ? 'noindex' : 'index';
-				update_post_meta($post_id, $key, $robots);
+				zyppia_meta_set($t, $key, $robots);
 			} elseif ($on) {
-				update_post_meta($post_id, $key, '1');
+				zyppia_meta_set($t, $key, '1');
 			} else {
-				delete_post_meta($post_id, $key);
+				zyppia_meta_del($t, $key);
 			}
 			continue;
 		}
 		if ($value === '' || $value === null) {
-			delete_post_meta($post_id, $key);
+			zyppia_meta_del($t, $key);
 		} else {
-			update_post_meta($post_id, $key, wp_slash(sanitize_text_field((string) $value)));
+			zyppia_meta_set($t, $key, wp_slash(sanitize_text_field((string) $value)));
 		}
 	}
+	if ($yoast_term) {
+		update_option('wpseo_taxonomy_meta', $all);
+		// Saving the term (with no changes) lets Yoast refresh its stored copy of the term's SEO data.
+		wp_update_term($t['id'], $t['tax'], array());
+	}
 }
 
-function zyppia_seo_post_or_error($id) {
-	$post = get_post((int) $id);
-	if (!$post) {
-		return new WP_Error('zyppia_not_found', 'No post or page with that ID.', array('status' => 404));
+function zyppia_seo_post_or_error($ref) {
+	$t = zyppia_seo_target($ref);
+	if (!$t) {
+		return new WP_Error('zyppia_not_found', 'No post, page or category with that ID.', array('status' => 404));
 	}
-	if (!current_user_can('edit_post', $post->ID)) {
+	$can = $t['kind'] === 'term' ? current_user_can('edit_term', $t['id']) : current_user_can('edit_post', $t['id']);
+	if (!$can) {
 		return new WP_Error('zyppia_forbidden', 'This WordPress user cannot edit that page.', array('status' => 403));
 	}
-	return $post;
+	return $t;
 }
 
-function zyppia_seo_describe($post, $with_content) {
-	$type = get_post_type_object($post->post_type);
-	$out = array(
-		'id' => $post->ID,
-		'type' => $post->post_type,
-		'rest_base' => $type && $type->rest_base ? $type->rest_base : $post->post_type,
-		'status' => $post->post_status,
-		'title' => get_the_title($post),
-		'link' => get_permalink($post),
-		'modified' => $post->post_modified_gmt,
-		'content_md5' => md5($post->post_content),
-		'content_length' => strlen($post->post_content),
-		'block_editor' => function_exists('has_blocks') && has_blocks($post->post_content),
-		'builder' => zyppia_seo_builder($post->ID),
-		'seo' => zyppia_seo_read($post->ID),
+/** Text fields a target can have edited: a post's content; a term's description plus long text a theme keeps in term meta. */
+function zyppia_seo_fields($t) {
+	if ($t['kind'] === 'post') {
+		return array('content');
+	}
+	$fields = array('description');
+	$meta = get_term_meta($t['id']);
+	foreach (is_array($meta) ? $meta : array() as $key => $values) {
+		$v = is_array($values) ? reset($values) : $values;
+		if (!is_string($v) || strlen($v) < 80 || strpos($v, ' ') === false || is_serialized($v)) {
+			continue;
+		}
+		if (preg_match('/^(_zyppia|rank_math|_yoast|wpseo|_wp_|thumbnail|order|display_type|product_count)/', $key)) {
+			continue;
+		}
+		$fields[] = $key;
+	}
+	return $fields;
+}
+
+function zyppia_content_get($t, $field) {
+	if ($t['kind'] === 'post') {
+		return $t['obj']->post_content;
+	}
+	return $field === 'description' ? (string) $t['obj']->description : (string) get_term_meta($t['id'], $field, true);
+}
+
+function zyppia_content_set($t, $field, $value) {
+	if ($t['kind'] === 'post') {
+		return wp_update_post(wp_slash(array('ID' => $t['id'], 'post_content' => $value)), true);
+	}
+	if ($field === 'description') {
+		$r = wp_update_term($t['id'], $t['tax'], wp_slash(array('description' => $value)));
+		return is_wp_error($r) ? $r : $t['id'];
+	}
+	update_term_meta($t['id'], $field, wp_slash($value));
+	return $t['id'];
+}
+
+function zyppia_seo_describe($t, $with_content, $field = null) {
+	$fields = zyppia_seo_fields($t);
+	$field = $field && in_array($field, $fields, true) ? $field : $fields[0];
+	$content = zyppia_content_get($t, $field);
+	if ($t['kind'] === 'term') {
+		$term = $t['obj'];
+		$out = array(
+			'id' => $t['ref'],
+			'kind' => 'term',
+			'type' => $term->taxonomy,
+			'rest_base' => null,
+			'status' => 'publish',
+			'title' => $term->name,
+			'link' => get_term_link($term),
+			'modified' => null,
+			'block_editor' => false,
+			'builder' => null,
+		);
+	} else {
+		$post = $t['obj'];
+		$type = get_post_type_object($post->post_type);
+		$out = array(
+			'id' => $post->ID,
+			'kind' => 'post',
+			'type' => $post->post_type,
+			'rest_base' => $type && $type->rest_base ? $type->rest_base : $post->post_type,
+			'status' => $post->post_status,
+			'title' => get_the_title($post),
+			'link' => get_permalink($post),
+			'modified' => $post->post_modified_gmt,
+			'block_editor' => function_exists('has_blocks') && has_blocks($post->post_content),
+			'builder' => zyppia_seo_builder($post->ID),
+		);
+	}
+	$out += array(
+		'content_field' => $field,
+		'content_fields' => $fields,
+		'content_md5' => md5($content),
+		'content_length' => strlen($content),
+		'seo' => zyppia_seo_read($t),
 		'seo_engine' => zyppia_seo_engine(),
 	);
 	if ($with_content) {
-		$out['content'] = $post->post_content;
+		$out['content'] = $content;
 	}
 	return $out;
 }
@@ -165,6 +305,27 @@ function zyppia_seo_builder($post_id) {
 	}
 	if (get_post_meta($post_id, '_fl_builder_enabled', true)) {
 		return 'beaver';
+	}
+	return null;
+}
+
+/** A category, tag or other public taxonomy archive at this address, as a target reference. */
+function zyppia_seo_term_ref_for_url($url) {
+	$path = trim((string) wp_parse_url($url, PHP_URL_PATH), '/');
+	if ($path === '') {
+		return null;
+	}
+	$slug = basename($path);
+	$want = untrailingslashit(strtok($url, '?#'));
+	foreach (get_taxonomies(array('public' => true), 'names') as $tax) {
+		$term = get_term_by('slug', $slug, $tax);
+		if (!$term) {
+			continue;
+		}
+		$link = get_term_link($term);
+		if (!is_wp_error($link) && untrailingslashit($link) === $want) {
+			return 'term:' . $tax . ':' . $term->term_id;
+		}
 	}
 	return null;
 }
@@ -188,6 +349,7 @@ add_action('rest_api_init', function () {
 				'user' => $user->user_login,
 				'can_publish' => current_user_can('publish_posts'),
 				'can_edit_pages' => current_user_can('edit_pages'),
+				'can_edit_categories' => current_user_can('manage_categories') || current_user_can('manage_product_terms'),
 			);
 		},
 	));
@@ -197,22 +359,25 @@ add_action('rest_api_init', function () {
 		'permission_callback' => $can_edit,
 		'callback' => function (WP_REST_Request $req) {
 			$url = (string) $req->get_param('url');
-			$id = (int) $req->get_param('id');
-			if (!$id && $url) {
-				$id = url_to_postid($url);
-				if (!$id && untrailingslashit(home_url()) === untrailingslashit($url)) {
-					$id = (int) get_option('page_on_front');
+			$ref = $req->get_param('id');
+			if (!$ref && $url) {
+				$ref = url_to_postid($url);
+				if (!$ref && untrailingslashit(home_url()) === untrailingslashit($url)) {
+					$ref = (int) get_option('page_on_front');
+				}
+				if (!$ref) {
+					$ref = zyppia_seo_term_ref_for_url($url);
 				}
 			}
-			if (!$id) {
-				return new WP_Error('zyppia_not_found', 'That address is not a post or page on this site (archives, '
-					. 'categories and the blog index cannot be edited here).', array('status' => 404));
+			if (!$ref) {
+				return new WP_Error('zyppia_not_found', 'That address is not a post, page, product, category or tag on '
+					. 'this site (the blog index, author and date archives cannot be edited here).', array('status' => 404));
 			}
-			$post = zyppia_seo_post_or_error($id);
-			if (is_wp_error($post)) {
-				return $post;
+			$t = zyppia_seo_post_or_error($ref);
+			if (is_wp_error($t)) {
+				return $t;
 			}
-			return zyppia_seo_describe($post, (bool) $req->get_param('content'));
+			return zyppia_seo_describe($t, (bool) $req->get_param('content'), $req->get_param('field'));
 		},
 	));
 
@@ -221,50 +386,57 @@ add_action('rest_api_init', function () {
 		'methods' => 'POST',
 		'permission_callback' => $can_edit,
 		'callback' => function (WP_REST_Request $req) {
-			$post = zyppia_seo_post_or_error($req->get_param('id'));
-			if (is_wp_error($post)) {
-				return $post;
+			$t = zyppia_seo_post_or_error($req->get_param('id'));
+			if (is_wp_error($t)) {
+				return $t;
 			}
-			$before = zyppia_seo_read($post->ID);
+			$before = zyppia_seo_read($t);
 			$fields = array();
 			foreach (array('seo_title', 'meta_description', 'focus_keyword', 'canonical', 'noindex', 'schema') as $f) {
 				if ($req->has_param($f)) {
 					$fields[$f] = $req->get_param($f);
 				}
 			}
-			zyppia_seo_write($post->ID, $fields);
+			zyppia_seo_write($t, $fields);
 			$previous = array_intersect_key($before, $fields);
-			return array('id' => $post->ID, 'previous' => $previous, 'now' => array_intersect_key(zyppia_seo_read($post->ID), $fields));
+			return array('id' => $t['ref'], 'previous' => $previous, 'now' => array_intersect_key(zyppia_seo_read($t), $fields));
 		},
 	));
 
-	// Replace a post's content after backing up the current one. Refuses if the content changed since the preview.
+	// Replace a text field after backing up the current one. Refuses if it changed since the preview.
 	register_rest_route($ns, '/content', array(
 		'methods' => 'POST',
 		'permission_callback' => $can_edit,
 		'callback' => function (WP_REST_Request $req) {
-			$post = zyppia_seo_post_or_error($req->get_param('id'));
-			if (is_wp_error($post)) {
-				return $post;
+			$t = zyppia_seo_post_or_error($req->get_param('id'));
+			if (is_wp_error($t)) {
+				return $t;
 			}
+			$fields = zyppia_seo_fields($t);
+			$field = $req->get_param('field') ? (string) $req->get_param('field') : $fields[0];
+			if (!in_array($field, $fields, true)) {
+				return new WP_Error('zyppia_bad_field', 'That text field cannot be edited here.', array('status' => 400));
+			}
+			$current = zyppia_content_get($t, $field);
 			$expect = (string) $req->get_param('expect_md5');
-			if ($expect && $expect !== md5($post->post_content)) {
+			if ($expect && $expect !== md5($current)) {
 				return new WP_Error('zyppia_changed', 'The page was edited since the preview. Preview the change again.',
 					array('status' => 409));
 			}
-			$backups = get_post_meta($post->ID, ZYPPIA_SEO_BACKUPS_KEY, true);
+			$backups = zyppia_meta_get($t, ZYPPIA_SEO_BACKUPS_KEY);
 			$backups = is_array($backups) ? $backups : array();
 			$key = gmdate('YmdHis') . '-' . wp_generate_password(6, false);
-			$backups[$key] = $post->post_content;
+			$backups[$key] = $t['kind'] === 'post' ? $current : array('field' => $field, 'content' => $current);
 			while (count($backups) > ZYPPIA_SEO_MAX_BACKUPS) {
 				array_shift($backups);
 			}
-			update_post_meta($post->ID, ZYPPIA_SEO_BACKUPS_KEY, wp_slash($backups));
-			$result = wp_update_post(wp_slash(array('ID' => $post->ID, 'post_content' => (string) $req->get_param('content'))), true);
+			zyppia_meta_set($t, ZYPPIA_SEO_BACKUPS_KEY, wp_slash($backups));
+			$result = zyppia_content_set($t, $field, (string) $req->get_param('content'));
 			if (is_wp_error($result)) {
 				return $result;
 			}
-			return array('id' => $post->ID, 'backup_key' => $key, 'content_md5' => md5(get_post($post->ID)->post_content));
+			$t = zyppia_seo_target($t['ref']);
+			return array('id' => $t['ref'], 'field' => $field, 'backup_key' => $key, 'content_md5' => md5(zyppia_content_get($t, $field)));
 		},
 	));
 
@@ -272,31 +444,45 @@ add_action('rest_api_init', function () {
 		'methods' => 'POST',
 		'permission_callback' => $can_edit,
 		'callback' => function (WP_REST_Request $req) {
-			$post = zyppia_seo_post_or_error($req->get_param('id'));
-			if (is_wp_error($post)) {
-				return $post;
+			$t = zyppia_seo_post_or_error($req->get_param('id'));
+			if (is_wp_error($t)) {
+				return $t;
 			}
-			$backups = get_post_meta($post->ID, ZYPPIA_SEO_BACKUPS_KEY, true);
+			$backups = zyppia_meta_get($t, ZYPPIA_SEO_BACKUPS_KEY);
 			$key = (string) $req->get_param('backup_key');
 			if (!is_array($backups) || !isset($backups[$key])) {
 				return new WP_Error('zyppia_no_backup', 'That backup is gone (only the last 10 are kept).', array('status' => 404));
 			}
-			$result = wp_update_post(wp_slash(array('ID' => $post->ID, 'post_content' => $backups[$key])), true);
+			$b = $backups[$key];
+			$field = is_array($b) ? $b['field'] : 'content';
+			$result = zyppia_content_set($t, $field, is_array($b) ? $b['content'] : $b);
 			if (is_wp_error($result)) {
 				return $result;
 			}
-			return array('id' => $post->ID, 'restored' => $key);
+			return array('id' => $t['ref'], 'restored' => $key);
 		},
 	));
 });
 
-// Print a page's schema when this plugin holds it, and the SEO fields when no SEO plugin is active.
+/** The post or term this front-end request shows, or null. */
+function zyppia_seo_queried() {
+	if (is_singular()) {
+		return zyppia_seo_target(get_queried_object_id());
+	}
+	if (is_category() || is_tag() || is_tax()) {
+		$term = get_queried_object();
+		return $term && isset($term->taxonomy) ? zyppia_seo_target('term:' . $term->taxonomy . ':' . $term->term_id) : null;
+	}
+	return null;
+}
+
+// Print the schema when this plugin holds it, and the SEO fields when no SEO plugin is active.
 add_action('wp_head', function () {
-	if (!is_singular()) {
+	$t = zyppia_seo_queried();
+	if (!$t) {
 		return;
 	}
-	$id = get_queried_object_id();
-	$schema = get_post_meta($id, ZYPPIA_SEO_SCHEMA_KEY, true);
+	$schema = zyppia_meta_get($t, ZYPPIA_SEO_SCHEMA_KEY);
 	if ($schema) {
 		$decoded = json_decode($schema, true);
 		if ($decoded !== null) {
@@ -306,7 +492,7 @@ add_action('wp_head', function () {
 	if (zyppia_seo_engine() !== 'none') {
 		return;
 	}
-	$fields = zyppia_seo_read($id);
+	$fields = zyppia_seo_read($t);
 	if ($fields['meta_description']) {
 		echo '<meta name="description" content="' . esc_attr($fields['meta_description']) . "\">\n";
 	}
@@ -319,14 +505,15 @@ add_action('wp_head', function () {
 }, 1);
 
 add_filter('pre_get_document_title', function ($title) {
-	if (zyppia_seo_engine() !== 'none' || !is_singular()) {
+	if (zyppia_seo_engine() !== 'none') {
 		return $title;
 	}
-	$custom = get_post_meta(get_queried_object_id(), '_zyppia_title', true);
+	$t = zyppia_seo_queried();
+	$custom = $t ? zyppia_meta_get($t, '_zyppia_title') : '';
 	return $custom ? $custom : $title;
 }, 20);
 
-// Core prints its own canonical; skip it when this plugin prints one.
+// Core prints its own canonical on single pages; skip it when this plugin prints one.
 add_action('wp', function () {
 	if (zyppia_seo_engine() === 'none' && is_singular() && get_post_meta(get_queried_object_id(), '_zyppia_canonical', true)) {
 		remove_action('wp_head', 'rel_canonical');

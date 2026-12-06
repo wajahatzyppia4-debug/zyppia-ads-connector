@@ -34,6 +34,12 @@ $POSTS = array(
 	7 => (object) array('ID' => 7, 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Desert Safari',
 		'post_content' => '<p>Book a desert safari today.</p>', 'post_modified_gmt' => '2026-11-01 10:00:00'),
 );
+$TERMS = array(12 => (object) array('term_id' => 12, 'term_taxonomy_id' => 112, 'taxonomy' => 'product_cat', 'slug' => 'tote',
+	'name' => 'Tote', 'description' => '<p>A tote bag is a large open bag.</p>'));
+$TERM_META = array(12 => array('bottom_description' => array('<p>Why are tote bags so popular in Pakistan? They are easy to carry and look great.</p>'),
+	'order' => array('3'), 'thumbnail_id' => array('55')));
+$OPTIONS = array();
+$TERM_UPDATES = 0;
 $ACTIONS = array();
 $ROUTES = array();
 $CAN = true;
@@ -57,7 +63,17 @@ function wp_generate_password($n, $s) { return substr(md5((string) mt_rand()), 0
 function url_to_postid($u) { return strpos($u, 'desert-safari') !== false ? 7 : 0; }
 function home_url($p = '') { return 'https://dxbtravel.com' . $p; }
 function untrailingslashit($s) { return rtrim($s, '/'); }
-function get_option($k) { return 0; }
+function get_option($k) { global $OPTIONS; return $OPTIONS[$k] ?? 0; }
+function update_option($k, $v) { global $OPTIONS; $OPTIONS[$k] = $v; return true; }
+function get_term($id, $tax = '') { global $TERMS; $t = $TERMS[(int) $id] ?? null; return $t && (!$tax || $t->taxonomy === $tax) ? $t : null; }
+function get_term_by($f, $v, $tax) { global $TERMS; foreach ($TERMS as $t) { if ($t->slug === $v && $t->taxonomy === $tax) return $t; } return false; }
+function get_term_link($t) { return 'https://dxbtravel.com/bags/' . $t->slug . '/'; }
+function get_taxonomies($a, $o) { return array('category', 'product_cat'); }
+function get_term_meta($id, $key = '', $single = false) { global $TERM_META; if ($key === '') return $TERM_META[$id] ?? array(); $v = $TERM_META[$id][$key] ?? null; return $v === null ? '' : ($single ? $v[0] : $v); }
+function update_term_meta($id, $key, $value) { global $TERM_META; $TERM_META[$id][$key] = array($value); return true; }
+function delete_term_meta($id, $key) { global $TERM_META; unset($TERM_META[$id][$key]); return true; }
+function wp_update_term($id, $tax, $args) { global $TERMS, $TERM_UPDATES; $TERM_UPDATES++; if (isset($args['description'])) $TERMS[$id]->description = $args['description']; return array('term_id' => $id); }
+function is_serialized($v) { return false; }
 function get_bloginfo($k) { return '6.8'; }
 function wp_get_current_user() { return new WP_User(); }
 function plugin_basename($f) { return 'zyppia-seo-helper/zyppia-seo-helper.php'; }
@@ -98,6 +114,23 @@ $res['restore'] = call('/restore', array('id' => 7, 'backup_key' => $res['conten
 $res['content_restored'] = get_post(7)->post_content;
 $res['restore_missing'] = call('/restore', array('id' => 7, 'backup_key' => 'nope'));
 $res['raw_meta'] = $META[7];
+// categories (taxonomy terms)
+$res['term'] = call('/resolve', array('url' => 'https://dxbtravel.com/bags/tote/', 'content' => 1));
+$res['term_field'] = call('/resolve', array('id' => 'term:product_cat:12', 'field' => 'bottom_description', 'content' => 1));
+$res['term_seo'] = call('/seo', array('id' => 'term:product_cat:12', 'seo_title' => 'Canvas Tote Bag Pakistan | Zwore', 'noindex' => true));
+$res['term_seo_read'] = zyppia_seo_read('term:product_cat:12');
+$res['term_seo_undo'] = call('/seo', array('id' => 'term:product_cat:12') + $res['term_seo']['previous']);
+$res['term_seo_after_undo'] = zyppia_seo_read('term:product_cat:12');
+$tmd5 = md5('<p>A tote bag is a large open bag.</p>');
+$res['term_content'] = call('/content', array('id' => 'term:product_cat:12', 'content' => '<p>A canvas tote bag in Pakistan.</p>', 'expect_md5' => $tmd5));
+$res['term_desc_now'] = get_term(12)->description;
+$res['term_restore'] = call('/restore', array('id' => 'term:product_cat:12', 'backup_key' => $res['term_content']['backup_key']));
+$res['term_desc_restored'] = get_term(12)->description;
+$res['term_field_edit'] = call('/content', array('id' => 'term:product_cat:12', 'field' => 'bottom_description', 'content' => '<p>New bottom.</p>'));
+$res['term_field_now'] = get_term_meta(12, 'bottom_description', true);
+$res['term_bad_field'] = call('/content', array('id' => 'term:product_cat:12', 'field' => 'order', 'content' => 'x'));
+$res['term_updates'] = $TERM_UPDATES;
+$res['options'] = $OPTIONS;
 $res['allowed'] = array_map('zyppia_seo_connector_ok', array(
 	'https://zyppia-seo-connector-1099251542590.us-central1.run.app', 'https://evil.example.com',
 	'http://zyppia-seo-connector-1.us-central1.run.app', 'https://zyppia-seo-connector-1.run.app.evil.com'));

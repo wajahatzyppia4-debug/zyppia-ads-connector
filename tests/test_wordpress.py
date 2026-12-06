@@ -49,10 +49,26 @@ def test_helper_plugin_routes(engine, title_key):
     assert r["connect"]["ok"] is True
     assert r["sent"] == [{"url": "https://zyppia-seo-connector-1.us-central1.run.app/wp/connect", "body": {
         "state": "STATE", "site_url": "https://dxbtravel.com", "login": "editor",
-        "password": "abcdEFGHijklMNOPqrstUVWX", "helper_version": "1.1.0"}}]
+        "password": "abcdEFGHijklMNOPqrstUVWX", "helper_version": "1.2.0"}}]
     assert r["app_passwords_after_connect"] == ["new1"]  # the older Zyppia SEO password was replaced
     assert r["connect_failed"] == "This connect link has expired."
     assert r["app_passwords_after_failure"] == ["new1"]  # the new password from the failed try was deleted
+    # category pages (WooCommerce product_cat): found by address, SEO fields, description and other text fields, undo
+    t = r["term"]
+    assert (t["id"], t["kind"], t["type"], t["link"]) == ("term:product_cat:12", "term", "product_cat",
+                                                          "https://dxbtravel.com/bags/tote/")
+    assert t["content"] == "<p>A tote bag is a large open bag.</p>"
+    assert t["content_fields"] == ["description", "bottom_description"]  # not order/thumbnail_id or SEO plugin keys
+    assert r["term_field"]["content_field"] == "bottom_description"
+    assert r["term_seo_read"]["seo_title"] == "Canvas Tote Bag Pakistan | Zwore" and r["term_seo_read"]["noindex"]
+    assert r["term_seo_after_undo"] == r["seo_after_undo"]
+    assert r["term_desc_now"] == "<p>A canvas tote bag in Pakistan.</p>"
+    assert r["term_desc_restored"] == "<p>A tote bag is a large open bag.</p>"
+    assert r["term_field_now"] == "<p>New bottom.</p>"
+    assert r["term_bad_field"] == {"error": "zyppia_bad_field", "status": 400}
+    assert r["status"]["can_edit_categories"] is True
+    if engine == "yoast":  # Yoast keeps term SEO in one option and refreshes its tables on a term update
+        assert r["options"]["wpseo_taxonomy_meta"]["product_cat"]["12"] == [] and r["term_updates"] == 4
 
 
 def test_plugin_zip_matches_source():
@@ -73,6 +89,9 @@ def test_wp_sites_setting():
 # ------------------------------------------------------------------ a fake WordPress site
 
 
+TOTE = "term:product_cat:12"
+
+
 class FakeSite:
     def __init__(self, content=PAGE_HTML):
         self.posts = {7: {"id": 7, "type": "page", "rest_base": "pages", "status": "publish", "title": "Desert Safari",
@@ -80,37 +99,59 @@ class FakeSite:
                           "block_editor": True, "seo_engine": "yoast",
                           "seo": {"seo_title": "Desert Safari", "meta_description": "", "focus_keyword": "",
                                   "canonical": "", "noindex": False, "schema": ""}}}
+        self.posts[TOTE] = {"id": TOTE, "kind": "term", "type": "product_cat", "rest_base": None, "status": "publish",
+                            "title": "Tote", "link": "https://dxbtravel.com/bags/tote/", "builder": None,
+                            "block_editor": False, "seo_engine": "yoast", "content": "<p>A tote bag is a large bag.</p>",
+                            "fields": {"bottom_description": "<p>Why totes? They carry a lot.</p>"},
+                            "seo": {"seo_title": "Tote", "meta_description": "", "focus_keyword": "", "canonical": "",
+                                    "noindex": False, "schema": ""}}
         self.backups, self.calls, self.next_id = {}, [], 100
+
+    def _text(self, p, field):
+        return p["content"] if field in (None, "content", "description") else p["fields"][field]
 
     def __call__(self, host, method, path, params=None, body=None):
         self.calls.append((method, path, params, body))
         if path == "zyppia-seo/v1/status":
             return {"helper_version": "1.0.0", "seo_engine": "yoast", "can_publish": True}
         if path == "zyppia-seo/v1/resolve":
-            pid = params.get("id") or (7 if "desert-safari" in (params.get("url") or "") else 0)
+            url = params.get("url") or ""
+            pid = params.get("id") or (7 if "desert-safari" in url else TOTE if "/bags/tote" in url else 0)
             if pid not in self.posts:
                 raise AdsError("not a post")
             p = dict(self.posts[pid])
+            if p.get("kind") == "term":
+                fields = ["description", *p.pop("fields")]
+                field = params.get("field") if params.get("field") in fields else "description"
+                p.update(content_field=field, content_fields=fields, content=self._text(self.posts[pid], field))
             p["content_md5"] = hashlib.md5(p["content"].encode()).hexdigest()
             if not params.get("content"):
                 p.pop("content")
             return p
         if path == "zyppia-seo/v1/seo":
-            p = self.posts[int(body["id"])]
+            p = self.posts[body["id"] if str(body["id"]).startswith("term:") else int(body["id"])]
             fields = {k: v for k, v in body.items() if k != "id"}
             prev = {k: p["seo"].get(k, "") for k in fields}
             p["seo"].update(fields)
             return {"id": p["id"], "previous": prev}
         if path == "zyppia-seo/v1/content":
-            p = self.posts[body["id"]]
-            if hashlib.md5(p["content"].encode()).hexdigest() != body["expect_md5"]:
+            p, field = self.posts[body["id"]], body.get("field")
+            if hashlib.md5(self._text(p, field).encode()).hexdigest() != body["expect_md5"]:
                 raise AdsError("The page was edited since the preview. Preview the change again.")
             key = f"k{len(self.backups)}"
-            self.backups[key] = p["content"]
-            p["content"] = body["content"]
+            self.backups[key] = (field, self._text(p, field))
+            if field in (None, "description"):
+                p["content"] = body["content"]
+            else:
+                p["fields"][field] = body["content"]
             return {"id": p["id"], "backup_key": key}
         if path == "zyppia-seo/v1/restore":
-            self.posts[body["id"]]["content"] = self.backups[body["backup_key"]]
+            p = self.posts[body["id"]]
+            field, text = self.backups[body["backup_key"]]
+            if field in (None, "description"):
+                p["content"] = text
+            else:
+                p["fields"][field] = text
             return {"id": body["id"]}
         if method == "POST" and path in ("wp/v2/posts", "wp/v2/pages"):
             self.next_id += 1
@@ -425,3 +466,33 @@ async def test_connect_route_is_on_the_seo_server_only():
         assert r.status_code == expected
         if connector == "seo":
             assert "expired" in r.json()["message"]
+
+
+def test_category_page_seo_description_and_extra_field():
+    w, wp, site = setup()
+    url = "https://dxbtravel.com/bags/tote/"
+    prev, done = run(w, wp.seo_change(url, {"seo_title": "Canvas Tote Bag Pakistan | Zwore"}))
+    assert prev["details"][0].startswith("WooCommerce category page: https://dxbtravel.com/bags/tote/ (id term:product_cat:12")
+    assert site.posts[TOTE]["seo"]["seo_title"] == "Canvas Tote Bag Pakistan | Zwore"
+    undo(w, done["undo_token"])
+    assert site.posts[TOTE]["seo"]["seo_title"] == "Tote"
+
+    ch = wp.edit_change(url, [{"find": "A tote bag", "replace": "A canvas tote bag in Pakistan"}], None, None)
+    assert ch.title == "Edit the description of 'Tote'"
+    _, done = run(w, ch)
+    assert site.posts[TOTE]["content"] == "<p>A canvas tote bag in Pakistan is a large bag.</p>"
+    assert "field" in site.calls[-1][3] and site.calls[-1][3]["field"] == "description"
+    undo(w, done["undo_token"])
+    assert site.posts[TOTE]["content"] == "<p>A tote bag is a large bag.</p>"
+
+    _, done = run(w, wp.edit_change(url, [], None, "<h2>FAQs</h2>", field="bottom_description"))
+    assert site.posts[TOTE]["fields"]["bottom_description"].endswith("<h2>FAQs</h2>")
+    assert site.posts[TOTE]["content"] == "<p>A tote bag is a large bag.</p>"  # the description is untouched
+    undo(w, done["undo_token"])
+    assert site.posts[TOTE]["fields"]["bottom_description"] == "<p>Why totes? They carry a lot.</p>"
+    with pytest.raises(AdsError, match="no editable text field 'footer'.*bottom_description"):
+        wp.edit_change(url, [], None, "<p>x</p>", field="footer")
+
+    prev, _ = run(w, wp.links_change(url, [{"anchor_text": "tote bag",
+                                            "target_url": "https://dxbtravel.com/desert-safari/"}]))
+    assert '<a href="https://dxbtravel.com/desert-safari/">tote bag</a>' in site.posts[TOTE]["content"]
