@@ -52,6 +52,7 @@ from .seo import register_seo_tools
 from .seo_content import register_content_tools
 from .seo_keywords import register_keyword_tools
 from .seo_links import register_link_tools
+from .seo_ai import register_ai_tools
 from .wordpress import register_wordpress_tools
 from .sitetags import register_site_tag_tools
 from .health import HealthCheck
@@ -176,6 +177,12 @@ title/headings) and where to add each, word for word; often the quickest win. se
 follow, in order of work; use them when advising.
 Content: content_gaps (searches the site shows for but no page answers well), content_brief (outline, questions and
 terms for one topic, then write the draft), internal_link_suggestions (sentences to turn into internal links).
+
+AI search and Google updates: ai_visibility_check (asks Gemini with Google Search, ChatGPT and Perplexity, each when its
+key is set up, the site's searches and reports whether it is cited or named and which sites are cited instead; a
+sample, not a ranking), algo_updates (Google's confirmed core and spam updates over the site's clicks, before vs after,
+with the pages that lost and gained; show as a chart with the updates marked), seo_forecast (3-12 month clicks
+estimate with a range and a quick-wins line; always call it an estimate, never a prediction).
 
 Backlinks, from free data (no backlink index): link_prospects (resource pages, 'write for us' pages, niche and
 local directories, 'best ...' round-ups, found by web search and checked), unlinked_mentions (pages naming the brand
@@ -581,6 +588,7 @@ def _register_seo_tools(mcp: FastMCP, settings: Settings, ads: AdsGateway, provi
     register_keyword_tools(mcp, w, seo)
     register_wordpress_tools(mcp, w, settings)
     register_link_tools(mcp, w, settings)
+    register_ai_tools(mcp, w, settings, seo)
 
 
 def _finish(mcp: FastMCP, provider, ads: AdsGateway) -> FastMCP:

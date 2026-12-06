@@ -59,6 +59,14 @@ class Settings:
     pagespeed_api_key: str | None = None
     # Optional Brave Search API key for Zyppia SEO's link prospecting (free monthly credit).
     brave_api_key: str | None = None
+    # Optional keys for Zyppia SEO's AI answer checks (ai_visibility_check). Each one adds that AI engine. The model
+    # names can be changed without a code change.
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-flash-latest"
+    openai_api_key: str | None = None
+    openai_model: str = "gpt-5-mini"
+    perplexity_api_key: str | None = None
+    perplexity_model: str = "sonar"
     # Zyppia SEO: WordPress sites it may change, {host: (site address, user name, application password)}.
     # From WP_SITES, one site per line: "https://example.com username xxxx xxxx xxxx xxxx xxxx xxxx".
     wp_sites: dict[str, tuple[str, str, str]] = field(default_factory=dict)
@@ -128,6 +136,12 @@ def load_settings() -> Settings:
         connector=_connector(os.environ.get("CONNECTOR")),
         pagespeed_api_key=os.environ.get("PAGESPEED_API_KEY") or None,
         brave_api_key=os.environ.get("BRAVE_API_KEY") or None,
+        gemini_api_key=os.environ.get("GEMINI_API_KEY") or None,
+        gemini_model=os.environ.get("GEMINI_MODEL") or "gemini-flash-latest",
+        openai_api_key=os.environ.get("OPENAI_API_KEY") or None,
+        openai_model=os.environ.get("OPENAI_MODEL") or "gpt-5-mini",
+        perplexity_api_key=os.environ.get("PERPLEXITY_API_KEY") or None,
+        perplexity_model=os.environ.get("PERPLEXITY_MODEL") or "sonar",
         wp_sites=wp_sites(os.environ.get("WP_SITES")),
         wp_secret=os.environ.get("WP_SECRET") or None,
     )

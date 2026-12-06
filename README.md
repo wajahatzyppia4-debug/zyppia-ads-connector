@@ -251,7 +251,13 @@ Click gains are estimates from typical click rates by position, and the tools sa
 
 There is no free backlink index, so competitor backlink gaps need a paid source (Ahrefs Lite+ or DataForSEO) later.
 
-Later phases (planned): AI answer visibility checks and Google update tracking.
+AI search, Google updates and forecast (phase 4):
+
+| Tool | What it does |
+|---|---|
+| `ai_visibility_check` | Asks Gemini (with Google Search), ChatGPT and Perplexity, each when its key is set up, the site's searches; per engine: cited or not, named in the answer, competitors cited, sites cited most. A sample, not a ranking |
+| `algo_updates` | Google's confirmed core and spam updates (Search Status Dashboard) over the site's last 16 months of clicks: before vs after, season-adjusted, a verdict, and the pages that lost and gained |
+| `seo_forecast` | 3-12 month clicks and impressions estimate from the site's own trend and season, with a widening range, a quick-wins line, confidence and risks |
 
 ## How it works
 

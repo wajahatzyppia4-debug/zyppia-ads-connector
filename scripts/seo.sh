@@ -88,6 +88,15 @@ if gcloud secrets describe "$BRAVE_SECRET" >/dev/null 2>&1; then
 else
   echo "Note: no $BRAVE_SECRET secret, so link prospecting can't search the web yet (DEPLOY.md, Phase 9)."
 fi
+# Optional AI engines for ai_visibility_check (DEPLOY.md, Phase 10): each key that exists adds that engine
+for PAIR in GEMINI_API_KEY:zyppia-gemini-api-key OPENAI_API_KEY:zyppia-openai-api-key \
+            PERPLEXITY_API_KEY:zyppia-perplexity-api-key; do
+  VAR="${PAIR%%:*}"; NAME="${PAIR#*:}"
+  if gcloud secrets describe "$NAME" >/dev/null 2>&1; then
+    gcloud secrets add-iam-policy-binding "$NAME" --member="$SA" --role=roles/secretmanager.secretAccessor >/dev/null
+    SECRETS="${SECRETS},${VAR}=${NAME}:latest"
+  fi
+done
 # WordPress logins: the server reads this secret and adds a version when a site is connected with one click
 WP_SECRET="zyppia-wp-sites"
 if ! gcloud secrets describe "$WP_SECRET" >/dev/null 2>&1; then
